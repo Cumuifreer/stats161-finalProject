@@ -16,6 +16,12 @@ class WideSearch85(Search85):
         super().__init__(*args, **settings)
         self.scout = scout
 
+    def _wide_screen(self, worlds, seat, options, seeds, deadline, turn):
+        (world_id, replies, weights), _ = worlds[0]
+        mass = sum(weights[:4])
+        return self._score((world_id, replies[:4], [weight / mass for weight in weights[:4]]),
+                           seat, options, seeds, deadline, 1)
+
     def _plan(self, decision, seat, evidence, ranked, coarse):
         if len(decision.actions) <= 18:
             return super()._plan(decision, seat, evidence, ranked, coarse)
@@ -50,11 +56,7 @@ class WideSearch85(Search85):
             worlds.append((world, weight))
         if not worlds:
             return self._fallback("no_completed_world", base)
-        first, _ = worlds[0]
-        world_id, replies, weights = first
-        mass = sum(weights[:4])
-        scores = self._score((world_id, replies[:4], [weight / mass for weight in weights[:4]]), seat, options, seeds,
-                             min(deadline, perf_counter() + 1.85), 1)
+        scores = self._wide_screen(worlds, seat, options, seeds, min(deadline, perf_counter() + 1.85), turn)
         if scores is None:
             return self._fallback("wide_screen_failed", base)
         self.counts["searched"] += 1

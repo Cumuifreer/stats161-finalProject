@@ -21,10 +21,12 @@ if __package__:
 
 
     class QuicksilverOpponent(PivotOpponent):
-        def __init__(self, checkout, translator):
+        def __init__(self, checkout, translator, *, jev=None):
             super().__init__(checkout)
             self.translator = translator.resolve()
             self.process = None
+            self.jev = jev
+            self.api_records = []
 
         def __enter__(self):
             return self
@@ -44,6 +46,7 @@ if __package__:
             if "error" in reply:
                 raise RuntimeError(reply["error"])
             self.metrics.update(reply.get("metrics", {}))
+            self.api_records.extend(reply.get("api", ()))
             self.fallbacks = sum(count for key, count in self.metrics.items() if "_fallback:" in key)
             return reply
 
@@ -54,11 +57,15 @@ if __package__:
                 raise RuntimeError("Quicksilver requires Node and its lockfile dependencies")
             environment = {key: os.environ[key] for key in ("SystemRoot", "TEMP", "TMP") if key in os.environ}
             environment.update(PATH=str(Path(node).parent), POKEMON_JEV="0")
+            if self.jev:
+                environment["TYPESAFE_API_KEY"] = os.environ["TYPESAFE_API_KEY"]
             self.process = subprocess.Popen(
-                [sys.executable, "-IB", "-X", "utf8", str(Path(__file__).resolve()), str(self.translator)],
+                [sys.executable, "-IB", "-X", "utf8", str(Path(__file__).resolve()), str(self.translator),
+                 *(str(part) for part in self.jev or ())],
                 cwd=self.checkout, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
             )
             self.metrics = Counter()
+            self.api_records = []
             self.fallbacks = 0
             self._call({"op": "setup", "seat": seat, "first": first,
                         "first_drafter_picks": list(FIRST_DRAFTER_PICKS)})
@@ -166,6 +173,7 @@ def get_translator(checkout):
 class Trace:
     def __init__(self):
         self.metrics = Counter()
+        self.api = []
         self.phase = None
         self.error = None
 
@@ -179,9 +187,33 @@ class Trace:
                 self.metrics[f"{self.phase}_search_ms"] += fields.get("ms") or 0
             else:
                 self.metrics[f"{self.phase}_fallback:{fields.get('error')}"] += 1
+        if kind == "jev" and self.api:
+            answer = fields.get("answer")
+            criteria = fields["criteria"]
+            selected = getattr(answer, "choice", None)
+            valid = selected in criteria and getattr(answer, "type", None) == "choice"
+            self.api[-1].update(eligible=valid, changed=valid and selected != next(iter(criteria)))
+            self.metrics[f"{self.phase}_jev_choices"] += valid
+            self.metrics[f"{self.phase}_jev_nondefault"] += self.api[-1]["changed"]
 
 
-def run_worker(translator_checkout):
+def native_jev(model, key, limit, trace):
+    sys.path.append(str(Path(__file__).resolve().parent.parent))
+    from common.jev import parse_answers
+    from pokemon_agent.research_ai85.providers import Service
+
+    class MeasuredNativeJev(Service):
+        def ask(self, state, questions, *, timeout=None):
+            before = len(self.records)
+            reply = self.request({"state": state, "questions": questions}, trace.phase, timeout or 2.5)
+            if len(self.records) > before:
+                trace.api.append(self.records[-1])
+            return parse_answers(reply) if reply else None
+
+    return MeasuredNativeJev(model, key, int(limit))
+
+
+def run_worker(translator_checkout, jev=None):
     protocol, sys.stdout = sys.stdout, sys.stderr
     sys.path.insert(0, str(Path.cwd()))
     from altruagent import DecisionContext
@@ -192,6 +224,7 @@ def run_worker(translator_checkout):
     translator = get_translator(translator_checkout)
     trace = Trace()
     upstream_trace.write = trace.write
+    client = native_jev(jev[0], os.environ.pop("TYPESAFE_API_KEY"), jev[1], trace) if jev else None
     if os.name == "nt":
         simsearch.Engine = windows_engine(simsearch.Engine)
     if not simsearch.available():
@@ -200,7 +233,7 @@ def run_worker(translator_checkout):
     with TemporaryDirectory(prefix="quicksilver-") as scratch:
         pool = Path(scratch) / "pool.json"
         shutil.copyfile(Path("pokemon") / "pool.json", pool)
-        agent = PokemonAgent(pool_path=pool)
+        agent = PokemonAgent(pool_path=pool, jev_client=client)
         try:
             for line in sys.stdin:
                 try:
@@ -208,6 +241,7 @@ def run_worker(translator_checkout):
                     phase = message["op"]
                     trace.phase = phase
                     trace.metrics.clear()
+                    trace.api.clear()
                     if phase == "setup":
                         seat, first = message["seat"], message["first"]
                         foe = "p1" if seat == "p2" else "p2"
@@ -285,13 +319,15 @@ def run_worker(translator_checkout):
                             for slot in ("slot_0", "slot_1"):
                                 if action[slot]["type"] == "move":
                                     action[slot].setdefault("target", 0)
-                        reply = {"action": action, "metrics": dict(trace.metrics)}
+                        reply = {"action": action, "metrics": dict(trace.metrics), "api": trace.api}
                 except Exception:
                     reply = {"error": traceback.format_exc()}
                 print(json.dumps(reply), file=protocol, flush=True)
         finally:
             agent._sim.close()
+            if client:
+                client.close()
 
 
 if __name__ == "__main__":
-    run_worker(Path(sys.argv[1]))
+    run_worker(Path(sys.argv[1]), sys.argv[2:] or None)

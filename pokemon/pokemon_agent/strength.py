@@ -5,7 +5,6 @@ from collections import Counter, defaultdict
 from contextlib import ExitStack
 from dataclasses import replace
 from hashlib import sha256
-from math import comb
 from pathlib import Path
 from random import Random
 from statistics import mean, median
@@ -22,6 +21,7 @@ from .draft_last_pick import mean_ci, other, sample_game
 from .draft_leaf import CATALOG
 from .draft_league import disjoint, parallel, pools_for, read, save
 from .draft_matchups import FROZEN, ROOT
+from .paired_stats import exact_cluster_interval, exact_lower
 from .game import BATTLE, BATTLE_BANK, DECISION_LIMIT, DRAFT, PREVIEW
 from .joint import JointPolicy
 from .lineup import LineupPolicy, index_cards
@@ -109,7 +109,9 @@ def play(experiment, cards, root, actor, rival, foe, indexed, candidate=None):
         policy = policies[seat]
         if isinstance(policy, PivotOpponent):
             action = policy.choose(decision, view) if phase == BATTLE else policy.choose_setup(decision)
-        elif phase == BATTLE and hasattr(policy, "choose_with_public_history"):
+        elif hasattr(policy, "choose_with_public_history") and (
+            phase == BATTLE or phase == PREVIEW and getattr(policy, "needs_preview_request", False)
+        ):
             action = policy.choose_with_public_history(decision, seat, view.get("search"))
         else:
             action = policy(decision)
@@ -225,21 +227,6 @@ def isolate(args, cards):
     print(json.dumps(summary), flush=True)
 
 
-def exact_lower(successes, count, alpha):
-    if not successes:
-        return 0.
-    coefficients = [(i, comb(count, i)) for i in range(successes, count + 1)]
-    low, high = 0., 1.
-    for _ in range(48):
-        midpoint = (low + high) / 2
-        tail = sum(c * midpoint**i * (1 - midpoint)**(count - i) for i, c in coefficients)
-        if tail < alpha:
-            low = midpoint
-        else:
-            high = midpoint
-    return (low + high) / 2
-
-
 def summarize(pairs):
     rows = [game for pair in pairs for game in pair]
     wins = [sum(game["winner"] == game["actor"] for game in pair) for pair in pairs]
@@ -251,9 +238,7 @@ def summarize(pairs):
     for game in rows:
         champion_counts.update(game["counts"][game["actor"]])
         foe_counts.update(game["counts"][other(game["actor"])])
-    # The event of winning both seats bounds the mean game win rate from below;
-    # the event of winning either bounds it from above. Each pool is one unit.
-    interval = [exact_lower(wins.count(2), len(pairs), .025), 1 - exact_lower(wins.count(0), len(pairs), .025)]
+    interval = exact_cluster_interval(wins)
     seats = {phase: [sum(g["winner"] == g["actor"] for g in group), len(group)]
              for phase, group in (("draft_first", [g for g in rows if g["first"] == g["actor"]]),
                                   ("draft_second", [g for g in rows if g["first"] != g["actor"]]))}

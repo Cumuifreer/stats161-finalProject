@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from hashlib import sha256
+from itertools import chain
 import json
 from pathlib import Path
 from random import Random
@@ -53,23 +54,25 @@ def input_files(checkout, preview_model, position_model, lead_model, action_mode
 
 def used_pools(cards, workspace=Path(".")):
     used = set()
-    for root in (workspace / "benchmark_results", workspace / "checkpoints", workspace / "data"):
-        for path in root.rglob("*.json"):
-            data = read(path)
-            if not isinstance(data, dict):
-                continue
-            groups = [data.get("pools"), data.get("fingerprints")]
-            for key in ("split", "splits"):
-                if isinstance(data.get(key), dict):
-                    groups.extend(data[key].values())
-            for group in groups:
-                if isinstance(group, dict):
-                    used.update(value for value in group.values() if isinstance(value, str) and len(value) == 64)
-            seed, count = data.get("seed"), data.get("pairs")
-            if isinstance(seed, int) and isinstance(count, int) and data.get("pool_order_sha256"):
-                pools = pools_for(cards, range(seed, seed + count))
-                if fingerprint(list(pools.values())) == data["pool_order_sha256"]:
-                    used.update(pools.values())
+    roots = [workspace / name for name in ("benchmark_results", "checkpoints", "data")]
+    console = workspace / "captures" / "console"
+    reports = chain.from_iterable(root.rglob("*.json") for root in roots)
+    for path in chain(reports, console.glob("*/results/registration.json"), console.glob("*/results/manifest.json")):
+        data = read(path)
+        if not isinstance(data, dict):
+            continue
+        groups = [data.get("pools"), data.get("fingerprints")]
+        for key in ("split", "splits"):
+            if isinstance(data.get(key), dict):
+                groups.extend(data[key].values())
+        for group in groups:
+            if isinstance(group, dict):
+                used.update(value for value in group.values() if isinstance(value, str) and len(value) == 64)
+        seed, count = data.get("seed"), data.get("pairs")
+        if isinstance(seed, int) and isinstance(count, int) and data.get("pool_order_sha256"):
+            pools = pools_for(cards, range(seed, seed + count))
+            if fingerprint(list(pools.values())) == data["pool_order_sha256"]:
+                used.update(pools.values())
     for path in (workspace / "captures").glob("*.jsonl"):
         with path.open(encoding="utf-8") as stream:
             for line in stream:

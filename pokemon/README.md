@@ -19,7 +19,16 @@ official play. See [PROGRESS.md](PROGRESS.md) for evidence and open work,
 [DECISIONS.md](DECISIONS.md) for design choices and [AGENTS.md](AGENTS.md) for
 project instructions.
 
+The [research audit](RESEARCH_AUDIT.md) summarizes the 82.23% frozen champion,
+the terminal-label work, and the Jev and DeepSeek collaboration test. See
+[local research assets](LOCAL_RESEARCH_ASSETS.md) for the archive layout,
+checkpoint recovery, and local validation commands.
+
 ## Course Testing
+
+Use the [Testing console](TESTING_CONSOLE.md) to manage Testing agents and local
+benchmarks from one terminal. See the [research goals](GOALS.md) and
+[external opponent pool](EXTERNAL_OPPONENTS.md) for current evidence.
 
 Use Python 3.11+ and run these from the `pokemon` directory.
 

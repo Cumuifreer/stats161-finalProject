@@ -269,6 +269,13 @@ function handle(message) {
         line => !/^\|(debug|showteam|t:)\|/.test(line),
     );
     for (const item of views) {
+        if (item.phase === "team_preview" && proposalPreviews.has(item.seat)) {
+            const request = proposalPreviews.get(item.seat);
+            item.search = {
+                protocol_log: publicLog(),
+                own_proxy: {pivot: {request, preview_request: request}},
+            };
+        }
         if (item.phase === "moving" && searchSeats.includes(item.seat)) {
             const {active, forceSwitch} = battle.getSide(item.seat).activeRequest;
             item.search = {
@@ -300,7 +307,7 @@ function handle(message) {
     };
 }
 
-module.exports = {choiceText, movingOptions};
+module.exports = {choiceText, movingOptions, view};
 
 if (require.main === module) {
     const processCommand = process.argv[2] === "--public-search" ? require("./search.cjs")({view, choiceText, movingOptions}) : handle;

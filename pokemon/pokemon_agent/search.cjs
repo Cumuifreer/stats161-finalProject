@@ -496,3 +496,5 @@ module.exports = ({view, choiceText, movingOptions}) => {
         return {matrix};
     };
 };
+
+module.exports.research = {prepare, branch, positionValue};

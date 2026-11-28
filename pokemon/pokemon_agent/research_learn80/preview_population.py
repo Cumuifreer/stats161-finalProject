@@ -99,7 +99,7 @@ def generate_shard(roots, cards, checkpoint, output):
     return dict(counts, pools=len(roots), positions=len(rows), worker_seconds=perf_counter() - start)
 
 
-def group(paths, root, device):
+def group(paths, root, device, *, shape=SHAPE):
     release = read(root / "pools.json")
     rows = []
     for path in paths:
@@ -109,20 +109,21 @@ def group(paths, root, device):
     held = np.asarray([int(release["pools"][str(value)][:8], 16) % 8 == 0 for value in labels])
     row_data = [torch.tensor(np.concatenate([row[key] for row in rows]), dtype=dtype, device=device)
                 for key, dtype in (("teams", torch.long), ("roles", torch.long), ("features", torch.float32), ("target", torch.float32))]
-    return [[field[torch.from_numpy(part).to(device)].unflatten(0, (-1, SHAPE[0] * SHAPE[1])) for field in row_data]
+    return [[field[torch.from_numpy(part).to(device)].unflatten(0, (-1, shape[0] * shape[1])) for field in row_data]
             for part in (~held, held)]
 
 
-def run(model, rows, batches):
+def run(model, rows, batches, *, shape=SHAPE):
     for index in batches:
         tensor, roles, features, target = [field[index] for field in rows]
         predictions = model(tensor.flatten(0, 1), roles.flatten(0, 1), features.flatten(0, 1)).reshape(target.shape)
-        yield predictions.unflatten(1, SHAPE), target.unflatten(1, SHAPE)
+        yield predictions.unflatten(1, shape), target.unflatten(1, shape)
 
 
 @torch.inference_mode()
-def assess(model, data):
-    predictions, targets = zip(*run(model, data, torch.arange(len(data[0]), device=data[0].device).split(64)), strict=True)
+def assess(model, data, *, shape=SHAPE):
+    batches = torch.arange(len(data[0]), device=data[0].device).split(64)
+    predictions, targets = zip(*run(model, data, batches, shape=shape), strict=True)
     score, outcome = torch.cat(predictions), torch.cat(targets)
     average = score.sigmoid().mean(2)
     choice = (.85 * average + .15 * score.sigmoid().min(2).values).argmax(1, keepdim=True)

@@ -50,6 +50,7 @@ BASE = dict(worlds=2, samples=1, candidate_limit=15, min_edge=.08, depth=3, inte
             adaptive=True, proposals=True, move_budget=3.6, adaptive_all=False, replacements=False)
 SEALED = [Path("benchmark_results") / name / "matches.json" for name in ("planning-blind-v1", "planning-blind-v2")]
 QUICKSILVER = "quicksilver-public"
+QUICKSILVER_JEV = "quicksilver-jev-native"
 
 
 class OpeningChallenger(Challenger):
@@ -117,6 +118,9 @@ def evaluate(roots, cards, rivals, checkout, variant, preview_type, learned_prev
         external.update({name: stack.enter_context(AlternatePivot(checkout, name, cards)) for name in rivals if name in STYLES})
         if QUICKSILVER in rivals:
             external[QUICKSILVER] = stack.enter_context(QuicksilverOpponent(quicksilver, checkout))
+        if QUICKSILVER_JEV in rivals:
+            external[QUICKSILVER_JEV] = stack.enter_context(
+                QuicksilverOpponent(quicksilver, checkout, jev=("jev-1.14.0", 8)))
         for root in roots:
             records[root] = {}
             for rival in rivals:
@@ -153,8 +157,10 @@ def evaluate(roots, cards, rivals, checkout, variant, preview_type, learned_prev
                     else:
                         foe = opponent(rival, root, experiment.profiles, external.get(rival))
                     game = play(experiment, cards, root, seat, rival, foe, indexed, candidate)
-                    if rival == QUICKSILVER:
+                    if rival in (QUICKSILVER, QUICKSILVER_JEV):
                         game["quicksilver"] = dict(foe.metrics)
+                    if rival == QUICKSILVER_JEV:
+                        game["opponent_api"] = foe.api_records
                     if preview_type:
                         game["preview85"] = dict(candidate.preview.counts)
                         if isinstance(candidate.preview.lead_prior, EnsembleLeadPrior):

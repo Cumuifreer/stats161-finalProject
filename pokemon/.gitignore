@@ -8,3 +8,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+
+# Local research assets and run output
+/research_local/
+/checkpoints/policy-lab/
+/benchmark_results/policy-lab/
+/captures/console/

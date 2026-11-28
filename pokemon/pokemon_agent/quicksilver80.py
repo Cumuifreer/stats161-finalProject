@@ -8,7 +8,7 @@ from .blind85 import input_files, score_suite, used_pools
 from .draft_counterfactual import check_hybrid
 from .draft_leaf import CATALOG
 from .draft_league import pools_for, read, save
-from .lab85 import QUICKSILVER, digests
+from .lab85 import QUICKSILVER, QUICKSILVER_JEV, digests
 from .planning_bench import paired_gain
 from .sim import fingerprint
 from .strength import EXTERNAL
@@ -20,7 +20,7 @@ FROZEN_85 = {
     "full_preview": True, "lead_model": "checkpoints/research85/lead-prior.json",
     "action_model": "checkpoints/research85/actions-v1", "deep_preview": True,
 }
-GENERALIZATION = (*EXTERNAL, *STYLES, "champion", "baseline70")
+GENERALIZATION = (*EXTERNAL, *STYLES, "champion", "baseline70", QUICKSILVER_JEV)
 CLOCK_FAILURES = ("draft_timeout", "team_preview_timeout", "moving_timeout", "bank_forfeit")
 
 
@@ -32,7 +32,8 @@ def freeze(checkout, quicksilver, candidate, pools, blind, opponents, workers, c
         "candidate": candidate, "files": input_files(checkout, *models), "quicksilver": spec["external"]["quicksilver"],
         "pairs": pools, "blind": blind, "workers": workers, "catalog": fingerprint(catalog),
         "opponents": list(opponents), "pairing": "common pool, first draft seat and match seed; swap players",
-        "api_mode": "no-Jev", "interval": "95% paired bootstrap by card pool",
+        "api_mode": "jev-1.14.0 with 8 attempts per match" if QUICKSILVER_JEV in opponents else "no-Jev",
+        "interval": "95% paired bootstrap by card pool",
     }
 
 
