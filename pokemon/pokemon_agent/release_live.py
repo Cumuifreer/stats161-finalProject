@@ -16,17 +16,13 @@ import psutil
 from .game import BATTLE, DECISION_LIMIT, DRAFT, PREVIEW
 from .live import LiveAgent
 from .policy import heuristic
-from .release_assets import PROJECT, verify
+from .release_assets import PROJECT, asset_root, verify
 from .release_evidence import own_seat
 from .research_ai85.providers import FLASH, JEV, KEY_NAMES
 
 
 CAPS = {DRAFT: 12., PREVIEW: 59., BATTLE: 17.}
 LIMITS = {JEV: 1, FLASH: 64}
-
-
-def asset_root():
-    return Path(os.environ.get("POKEMON_RELEASE_ASSETS") or PROJECT / "release-assets").expanduser().resolve()
 
 
 def check_assets():
