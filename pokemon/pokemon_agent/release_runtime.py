@@ -8,7 +8,7 @@ import json
 import os
 import sys
 
-from . import wide85
+from . import preview_llm, wide85
 from .action_scout85 import ActionScout85
 from .battle_league import configure_torch
 from .combination_space import CardSpace
@@ -111,6 +111,12 @@ class Runtime:
         if FLASH in self.services:
             for review in review_battle(self.services[FLASH], self.candidate.battle, last_turn=None):
                 self.stack.enter_context(review)
+            mode = os.environ.get("POKEMON_PREVIEW_LLM", "").strip().lower()
+            preview = self.candidate.preview
+            if (mode in preview_llm.MODES and getattr(preview, "reviewer", None) is not None
+                    and not isinstance(preview.reviewer, preview_llm.PreviewAdvisor)):
+                advisor = preview_llm.PreviewAdvisor(preview.reviewer, self.services[FLASH], preview, mode)
+                self.stack.enter_context(patch.object(preview, "reviewer", advisor))
 
     def choose(self, decision, raw, templates, seat):
         offsets = {model: len(service.records) for model, service in self.services.items()}

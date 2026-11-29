@@ -124,12 +124,15 @@ def review_battle(service, planner, *, last_turn=5):
         # Add only our own extra seconds and remove exactly those afterwards, so budget changes
         # the planner makes by itself (e.g. +2.1 s when its reply model activates) are kept.
         extra = guards.search_budget(decision, planner.move_budget) - planner.move_budget
-        planner.counts["budget_extended"] += extra > 0
+        more_worlds = guards.search_worlds(decision, planner.worlds) - planner.worlds
+        planner.counts["budget_extended"] += extra > 0 or more_worlds > 0
         planner.move_budget += extra
+        planner.worlds += more_worlds
         try:
             selected = original_plan(decision, seat, evidence, ranked, coarse)
         finally:
             planner.move_budget -= extra
+            planner.worlds -= more_worlds
         tracker.update(decision)
         selected, reason = guards.repair(selected, decision, tracker, review)
         if reason:

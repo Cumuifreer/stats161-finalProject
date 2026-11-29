@@ -285,6 +285,26 @@ def search_budget(decision, default):
     return max(min(wanted, affordable), min(default, wanted))
 
 
+WORLDS_ENV = "POKEMON_WORLDS"
+WORLDS_MAX = 4
+WORLDS_MIN_BANK = 200.0   # only widen the search while plenty of bank remains
+
+
+def search_worlds(decision, default):
+    """Opponent hypotheses to search. Without POKEMON_WORLDS the default is unchanged."""
+    raw = os.environ.get(WORLDS_ENV, "").strip()
+    if not raw:
+        return default
+    try:
+        wanted = min(max(int(raw), 1), WORLDS_MAX)
+    except ValueError:
+        return default
+    bank = decision.bank_seconds_left
+    if bank is not None and bank < WORLDS_MIN_BANK:
+        return min(default, wanted)
+    return wanted
+
+
 def repair(selected, decision, tracker, review):
     """Return (action, reason). reason is None when the selected action is kept."""
     issues = hard_issues(selected, decision, tracker)

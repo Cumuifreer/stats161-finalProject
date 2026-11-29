@@ -170,3 +170,101 @@ def test_budget_ignores_bad_or_huge_values(monkeypatch):
     assert search_budget(at_bank(420), 4.6) == 4.6
     monkeypatch.setenv("POKEMON_MOVE_BUDGET", "60")
     assert search_budget(at_bank(420), 4.6) == 9.0
+
+
+# --- v4: more search worlds and LLM team preview --------------------------------
+from collections import Counter
+
+from pokemon_agent import preview_llm
+from pokemon_agent.game import PREVIEW
+from pokemon_agent.guards import search_worlds
+
+
+def test_worlds_unchanged_without_setting(monkeypatch):
+    monkeypatch.delenv("POKEMON_WORLDS", raising=False)
+    assert search_worlds(at_bank(420), 2) == 2
+
+
+def test_worlds_widen_only_with_enough_bank(monkeypatch):
+    monkeypatch.setenv("POKEMON_WORLDS", "3")
+    assert search_worlds(at_bank(420), 2) == 3
+    assert search_worlds(at_bank(150), 2) == 2
+    monkeypatch.setenv("POKEMON_WORLDS", "99")
+    assert search_worlds(at_bank(420), 2) == 4
+
+
+CARDS = {
+    "incineroar": {"species": "Incineroar", "item": "Safety Goggles", "ability": "Intimidate",
+                   "moves": ["Fake Out", "Knock Off", "Parting Shot", "Flare Blitz"]},
+    "ironhands": {"species": "Iron Hands", "item": "Assault Vest", "ability": "Quark Drive",
+                  "moves": ["Fake Out", "Close Combat", "Wild Charge", "Drain Punch"]},
+    "tornadus": {"species": "Tornadus", "item": "Mental Herb", "ability": "Prankster",
+                 "moves": ["Bleakwind Storm", "Taunt", "Tailwind", "Protect"]},
+    "gyarados": {"species": "Gyarados", "item": "Sitrus Berry", "ability": "Intimidate",
+                 "moves": ["Waterfall", "Earthquake", "Taunt", "Protect"]},
+}
+OPTIONS = [{"type": "select_lineup", "bring": ["incineroar", "ironhands", "tornadus", "gyarados"], "leads": l}
+           for l in (["incineroar", "ironhands"], ["tornadus", "ironhands"], ["gyarados", "tornadus"])]
+CHECKED = {"rows": [{"index": 1, "score": .40}, {"index": 0, "score": .37}, {"index": 2, "score": .10}]}
+
+
+def preview_decision():
+    team = [{"species": s} for s in ("incineroar", "ironhands", "tornadus", "gyarados")]
+    return Decision(PREVIEW, {"team": team, "opponent_team": team}, tuple(OPTIONS))
+
+
+class FakeInner:
+    def __init__(self, pick):
+        self.pick, self.cards, self.counts = pick, CARDS, Counter()
+
+    def __call__(self, *args):
+        return self.pick
+
+
+class FakeService:
+    available = True
+
+    def __init__(self, content):
+        self.content, self.records, self.bodies = content, [], []
+
+    def request(self, body, phase, timeout):
+        self.bodies.append(body)
+        self.records.append({"phase": phase})
+        return None if self.content is None else {"choices": [{"message": {"content": self.content}}]}
+
+
+class FakePreview:
+    opposition_forecast = ((OPTIONS[0], .6), (OPTIONS[1], .4))
+
+
+def advise(content, mode="think"):
+    service = FakeService(content)
+    advisor = preview_llm.PreviewAdvisor(FakeInner(1), service, FakePreview(), mode)
+    from time import perf_counter
+    return advisor(preview_decision(), OPTIONS, [], CHECKED, perf_counter() + 30), service
+
+
+def test_shortlist_keeps_near_best_only():
+    assert preview_llm.shortlist(CHECKED, 1) == [(1, 0.0), (0, -0.03)]
+
+
+def test_llm_can_switch_to_a_near_best_candidate():
+    final, service = advise('thinking done {"id":"1","plan":"Fake Out plus Intimidate lead"}')
+    assert final == 0 and service.records[-1]["changed"] is True
+    body = service.bodies[0]
+    assert body["thinking"]["type"] == "enabled" and "response_format" not in body
+    state = __import__("json").loads(body["messages"][1]["content"])
+    assert state["facts"]["our_intimidate"] == ["incineroar", "gyarados"]
+    assert set(state["candidates"]) == {"0", "1"}
+
+
+def test_invalid_or_missing_reply_keeps_simulator_pick():
+    assert advise('{"id":"7"}')[0] == 1
+    assert advise("no json here")[0] == 1
+    assert advise(None)[0] == 1
+
+
+def test_fast_mode_uses_json_without_thinking():
+    _, service = advise('{"id":"0"}', mode="fast")
+    assert service.bodies[0]["thinking"]["type"] == "disabled"
+    assert service.bodies[0]["response_format"] == {"type": "json_object"}
