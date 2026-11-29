@@ -116,6 +116,7 @@ class Runtime:
         offsets = {model: len(service.records) for model, service in self.services.items()}
         planner = self.candidate.battle
         searched = planner.counts["searched"]
+        guarded = planner.counts["guard_replaced"]
         metadata = None
         if decision.phase == BATTLE:
             evidence = battle_evidence(raw, templates, seat, self.preview, self.selected, self.indexed)
@@ -134,6 +135,8 @@ class Runtime:
         accepted = [row["model_requested"] for row in records if row.get("accepted")]
         if accepted:
             source += "+" + "+".join(accepted)
+        if planner.counts["guard_replaced"] > guarded:
+            source += "+guard"
         counts = {"battle": dict(planner.counts), "preview": dict(self.candidate.preview.counts),
                   "draft": dict(self.candidate.draft.counts)}
         return {"action": decision.validate(action), "source": source, "api": records, "metadata": metadata,

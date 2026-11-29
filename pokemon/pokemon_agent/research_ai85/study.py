@@ -17,6 +17,7 @@ from ..game import BATTLE, PREVIEW
 from ..planning_bench import paired_gain
 from ..research_learn80 import draft_matches, matches, preview_matches, preview_outcome, preview_qualify
 from ..strength import summarize
+from .. import guards
 from . import providers
 from .providers import FLASH, JEV, KEY_NAMES, PRO, Service, choice, credentials, probabilities, select_deepseek, select_jev
 
@@ -63,6 +64,7 @@ def observe_opposition(service, prior, counts):
 def review_battle(service, planner, *, last_turn=5):
     original_plan, original_score = planner._plan, planner._score
     review = []
+    tracker = guards.FieldTracker()
 
     def score(world, seat, actions, seeds, deadline, depth):
         values = original_score(world, seat, actions, seeds, deadline, depth)
@@ -70,10 +72,7 @@ def review_battle(service, planner, *, last_turn=5):
             review.append((actions, values))
         return values
 
-    def plan(decision, seat, evidence, ranked, coarse):
-        started = perf_counter()
-        review.clear()
-        selected = original_plan(decision, seat, evidence, ranked, coarse)
+    def advise(decision, selected, started):
         if (not service.available or (last_turn is not None and decision.observation["turn"] > last_turn)
                 or not all(decision.observation["active"])):
             return selected
@@ -83,16 +82,21 @@ def review_battle(service, planner, *, last_turn=5):
         if timeout < 2.0 or not scores:
             return selected
         viable = [(action, score) for action, score in zip(menu, scores, strict=True)
-                  if score["mean_relative_to_default"] >= -.10 and score["worst_relative_to_default"] >= -.30]
+                  if score["mean_relative_to_default"] >= -.10 and score["worst_relative_to_default"] >= -.30
+                  and not guards.hard_issues(action, decision, tracker)]
         if len(viable) < 2:
             return selected
-        labels = {str(i): (action, score) for i, (action, score) in enumerate(viable)}
+        labels = {str(i): (action, score | {"warnings": guards.warnings(action, decision, tracker)})
+                  for i, (action, score) in enumerate(viable)}
         state = {"observation": decision.observation, "moves": decision.move_info,
+                 "own_turns_on_field": tracker.turns_on_field(decision),
+                 "rules": guards.RULES_FOR_LLM,
                  "actions_and_rollout_margins": labels}
         instruction = (
             "Choose among near-tied Showdown finalists. Prefer action 0 unless you see a concrete future-turn "
             "advantage: a safer reserve switch, maintaining speed control through the endgame, protecting a win "
-            "condition, or punishing a likely Protect. Larger rollout margins are better. The next-turn plan must "
+            "condition, or punishing a likely Protect. Larger rollout margins are better. Respect the listed rules "
+            "and avoid options whose warnings apply. The next-turn plan must "
             'be possible given speed, HP and known remaining Pokémon. Return {"id":"0","plan":"one short reason"}.'
         )
         answer = select_deepseek(service, BATTLE, state, instruction, timeout)
@@ -101,6 +105,18 @@ def review_battle(service, planner, *, last_turn=5):
         service.records[-1].update(accepted=valid, changed=recommended != selected)
         planner.counts["deepseek_chosen_change"] += recommended != selected
         return recommended
+
+    def plan(decision, seat, evidence, ranked, coarse):
+        started = perf_counter()
+        review.clear()
+        selected = original_plan(decision, seat, evidence, ranked, coarse)
+        tracker.update(decision)
+        selected, reason = guards.repair(selected, decision, tracker, review)
+        if reason:
+            planner.counts["guard_replaced"] += 1
+        final = advise(decision, selected, started)
+        tracker.record(final, decision)
+        return final
 
     return patch.object(planner, "_score", score), patch.object(planner, "_plan", plan)
 
