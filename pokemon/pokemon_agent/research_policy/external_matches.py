@@ -17,7 +17,7 @@ from ..draft_league import pools_for, read, save
 from ..game import BATTLE, DRAFT, ident
 from ..policy import heuristic
 from ..research_ai85 import study
-from ..research_ai85.providers import JEV, Service
+from ..research_ai85.providers import FLASH, JEV, Service
 from ..strength import summarize
 from ..tactics import SPREAD, _effectiveness, _stat, _types, load_dex, tactical
 from .abra_opponent import ABRA, AbraCourse, AbraEngine, fingerprints as abra_fingerprints
@@ -120,7 +120,7 @@ class PokeEnvSimpleAdapted:
         return max(decision.actions, key=joint_score)
 
 
-def measure(root, cards, args, spec):
+def measure(root, cards, args, spec, arm="frozen"):
     original = lab85.opponent
     play = lab85.play
     public_cards = {ident(card["species"]): card for card in cards}
@@ -133,6 +133,11 @@ def measure(root, cards, args, spec):
         if name == CHOMP:
             return abra_chomp.ChompCourse(abra, args.parser_source, args.parser_runtime, cards, profiles, chomp)
         if name == nidozo_opponent.NAME:
+            if getattr(args, "nidozo_deepseek", False):
+                service = Service(FLASH, getenv("DEEPSEEK_API_KEY"), limit=96)
+                stack.callback(service.close)
+                return nidozo_opponent.NidozoDeepSeekCourse(
+                    nidozo, args.parser_source, args.parser_runtime, profiles, service)
             return nidozo_opponent.NidozoCourse(nidozo, args.parser_source, args.parser_runtime, profiles)
         if name in champions_lab_opponent.NAMES:
             return champions_lab_opponent.ChampionsLabCourse(arena, translator, rebuild, cards, profiles, name)
@@ -142,7 +147,8 @@ def measure(root, cards, args, spec):
         if name == JEV_POKE:
             service = Service(JEV, getenv("TYPESAFE_API_KEY"), args.jev_attempts_per_match)
             stack.callback(service.close)
-            return jev_poke_opponent.JevPokeCourse(jev_runtime, profiles, service, reply_seconds=4.)
+            return jev_poke_opponent.JevPokeCourse(
+                jev_runtime, profiles, service, reply_seconds=getattr(args, "jev_reply_seconds", 4.))
         if name == VGC_BENCH:
             actor = reviewed_actor(args.source / "bc-100.zip")
             return VgcBenchCourse(actor, args.source, args.runtime, profiles, public_cards)
@@ -164,9 +170,9 @@ def measure(root, cards, args, spec):
         if isinstance(opponent, (VgcBenchCourse, ChampTeamsCourse, rotomai_opponent.RotomCourse,
                                  ezpe_opponent.EzpeCourse, showdown_brain_opponent.ShowdownBrainCourse,
                                  AbraCourse, jev_poke_opponent.JevPokeCourse, alphamon_opponent.AlphaMonCourse,
-                                 nidozo_opponent.NidozoCourse)):
+                                 nidozo_opponent.NidozoCourse, champions_lab_opponent.ChampionsLabCourse)):
             result["external_policy"] = dict(opponent.metrics)
-        if isinstance(opponent, jev_poke_opponent.JevPokeCourse):
+        if isinstance(opponent, (jev_poke_opponent.JevPokeCourse, nidozo_opponent.NidozoDeepSeekCourse)):
             result["opponent_api"] = list(opponent.service.records)
         if isinstance(opponent, abra_chomp.ChompCourse):
             result["external_preview"] = opponent.preview_record
@@ -190,7 +196,7 @@ def measure(root, cards, args, spec):
             arena = stack.enter_context(ArenaEngine(args.runtime, args.quicksilver, bridge=bridge))
         stack.enter_context(patch.object(lab85, "opponent", policy))
         stack.enter_context(patch.object(lab85, "play", record))
-        return study.evaluate_arm(root, cards, args.opponent, args, "frozen", spec)
+        return study.evaluate_arm(root, cards, args.opponent, args, arm, spec)
 
 
 @cache
@@ -245,7 +251,8 @@ def source_lock(args):
         return {"source": jev_poke_opponent.COMMIT, "license": "MIT", "lineage": "Jev-Poke",
                 "runtime": jev_poke_opponent.runtime_lock(args.source, args.runtime),
                 "draft": "course Joint", "preview": "upstream L2", "battle": "upstream L2",
-                "provider": JEV, "attempts_per_match": args.jev_attempts_per_match, "reply_seconds": 4.}
+                "provider": JEV, "attempts_per_match": args.jev_attempts_per_match,
+                "reply_seconds": getattr(args, "jev_reply_seconds", 4.)}
     if args.opponent == POKE_ENV:
         source = {name: sha256((args.source / name).read_bytes()).hexdigest() for name in SOURCE_FILES}
         if source != SOURCE_FILES:

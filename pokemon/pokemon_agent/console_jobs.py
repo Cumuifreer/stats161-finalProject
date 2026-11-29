@@ -18,7 +18,8 @@ import psutil
 from .paired_stats import exact_cluster_interval
 
 
-TESTING = {"frozen": "Frozen roster + Joint", "heuristic": "Heuristic", "flash": "DeepSeek Flash", "pro": "DeepSeek Pro"}
+TESTING = {"full": "Frozen Showdown + networks + Jev + Flash", "frozen": "Frozen roster + Joint",
+           "heuristic": "Heuristic", "flash": "DeepSeek Flash", "pro": "DeepSeek Pro"}
 BENCHMARK = {"joint": "Joint", "tactical": "Tactical", "champion": "Frozen 82.23% champion", "scout": "Champion + recurrent scout"}
 if os.name == "nt":
     BENCHMARK["native-preview"] = "Frozen vs batched Preview (CUDA research)"
@@ -64,7 +65,7 @@ CALIBRATION_LABELS = {
 if os.name == "nt":
     CALIBRATION_LABELS[SHOWDOWN_BRAIN] = "Showdown Brain doubles (course)"
 RATES = {"jev-1.14.0": (.042,.042,0.), "deepseek-flash": (.006,.30,1.20), "deepseek-v4-pro": (.044,1.32,3.96)}
-SECRET = re.compile(r"(?i)\b(?:Bearer\s+[\w.-]{16,}|apikey_[\w-]{22,}|sk-[\w-]{16,})")
+SECRET = re.compile(r"(?i)\b(?:Bearer\s+[\w.-]{16,}|apikey_[\w-]{22,}|sk-[\w-]{16,}|eak_live_[\w-]{16,})")
 KEYS = ("ALTRUAGENT_OFFICIAL_AGENT_KEY","DEEPSEEK_API_KEY","TYPESAFE_API_KEY","OPENAI_API_KEY")
 
 

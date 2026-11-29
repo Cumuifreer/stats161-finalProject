@@ -190,6 +190,8 @@ class JevPokeCourse:
         result = self.engine.request({"kind": "decision", "seat": seat, "request": request,
                                       "log": evidence["protocol_log"], "consult": consult,
                                       "budgetMs": max(1, int(1_000 * limit))}, min(1.5, limit))
+        records = getattr(self.service, "records", ())
+        attempt_count = len(records)
         if result.get("kind") == "questions":
             self.metrics["model_questions_" + phase] += 1
             before = perf_counter()
@@ -198,6 +200,8 @@ class JevPokeCourse:
             result = self.engine.request({"kind": "answers", "answers": answers,
                                           "latencyMs": (perf_counter() - before) * 1000}, .35)
         choice = map_choice(request, result.get("chosen") or [], decision)
+        if len(records) != attempt_count:
+            records[-1]["accepted"] = choice is not None and not result["fallback"]
         if choice is None:
             self.metrics["course_fallback_" + phase] += 1
             return self.local(decision)

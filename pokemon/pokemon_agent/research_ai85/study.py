@@ -29,7 +29,8 @@ ARMS = {
     "combined": (True, True, True),
 }
 DEFAULT_ARMS = tuple(ARMS)
-ARMS.update({"lineup-jev": (True, True, False), "lineup-deepseek": (True, False, True)})
+ARMS.update({"lineup-jev": (True, True, False), "lineup-deepseek": (True, False, True),
+             "frozen-jev-deepseek": (False, True, True)})
 
 
 def observe_opposition(service, prior, counts):
@@ -59,7 +60,7 @@ def observe_opposition(service, prior, counts):
     return patch.object(prior, "scenarios", scenarios)
 
 
-def review_battle(service, planner):
+def review_battle(service, planner, *, last_turn=5):
     original_plan, original_score = planner._plan, planner._score
     review = []
 
@@ -73,7 +74,8 @@ def review_battle(service, planner):
         started = perf_counter()
         review.clear()
         selected = original_plan(decision, seat, evidence, ranked, coarse)
-        if not service.available or decision.observation["turn"] > 5 or not all(decision.observation["active"]):
+        if (not service.available or (last_turn is not None and decision.observation["turn"] > last_turn)
+                or not all(decision.observation["active"])):
             return selected
         left = min(t for t in (decision.seconds_left or 50., decision.bank_seconds_left or 420.))
         timeout = min(6.5, left - (perf_counter() - started) - 3.)
@@ -113,13 +115,15 @@ def evaluate_arm(root, cards, rival, args, arm, spec):
             for model, enabled, env in ((JEV, jev, "TYPESAFE_API_KEY"),
                                         (args.deepseek, deepseek, "DEEPSEEK_API_KEY")):
                 if enabled:
-                    service = Service(model, getenv(env), limit=1)
+                    limit = getattr(args, "battle_api_limit", 1) if model != JEV else 1
+                    service = Service(model, getenv(env), limit=limit)
                     services[model] = service
                     stack.callback(service.close)
             if jev:
                 stack.enter_context(observe_opposition(services[JEV], candidate.preview.lead_prior, candidate.preview.counts))
             if deepseek:
-                for adapter in review_battle(services[args.deepseek], candidate.battle):
+                for adapter in review_battle(services[args.deepseek], candidate.battle,
+                                             last_turn=getattr(args, "last_api_turn", 5)):
                     stack.enter_context(adapter)
             result = original_play(experiment, catalog, seed, seat, enemy, opponent, indexed, candidate)
             result["candidate_api"] = [record for service in services.values() for record in service.records]

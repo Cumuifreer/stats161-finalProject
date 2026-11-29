@@ -166,10 +166,66 @@ class NidozoCourse:
         if not options:
             self.metrics["course_fallback"] += 1
             return self.base(decision)
-        chosen = max(options, key=lambda pair: pair[0])[1]
+        chosen = self.choose_ranked(decision, options)
         self.metrics["adviser_played"] += 1
         self.metrics["legal_joint_options"] += len(options)
         self.metrics["course_joint_options"] += len(decision.actions)
         self.base.observe(decision)
         self.base.record(decision, chosen)
         return chosen
+
+    def choose_ranked(self, decision, options):
+        return max(options, key=lambda pair: pair[0])[1]
+
+
+class NidozoDeepSeekCourse(NidozoCourse):
+    """Course adaptation of the Nidozo adviser with DeepSeek making legal choices."""
+
+    def __init__(self, mod, parser_source, parser_runtime, profiles, service):
+        super().__init__(mod, parser_source, parser_runtime, profiles)
+        self.service = service
+
+    def select(self, decision, ranked):
+        from ..research_ai85.providers import select_deepseek
+
+        first = ranked[0][1]
+        if len(ranked) < 2:
+            return first
+        labels = {str(index): {"action": action, "adviser_score": score}
+                  for index, (score, action) in enumerate(ranked)}
+        seconds = min(8., (decision.seconds_left or 8.) - 1.)
+        state = {"phase": decision.phase, "visible_state": decision.observation,
+                 "move_details": decision.move_info, "legal_options": labels}
+        count = len(self.service.records)
+        response = select_deepseek(
+            self.service, decision.phase, state,
+            "Coordinate both slots as a VGC player. Use the adviser's damage and switch scores, "
+            "but account for speed control, denial and the following turn. During draft build "
+            'a coherent six and during preview pick four with viable leads and switch-ins. Return {"id":"0"}.',
+            seconds,
+        )
+        chosen_id = response.get("id")
+        accepted = isinstance(chosen_id, str) and chosen_id in labels
+        action = decision.validate(labels[chosen_id]["action"]) if accepted else first
+        if len(self.service.records) != count:
+            self.service.records[-1].update(accepted=accepted, changed=action != first)
+        self.metrics["deepseek_decisions"] += accepted
+        self.metrics["deepseek_nondefault"] += action != first
+        return action
+
+    def __call__(self, decision):
+        from ..game import DRAFT, PREVIEW
+        from ..planning_preview import diverse_deployments
+        from ..tactics import tactical_actions
+
+        if decision.phase not in (DRAFT, PREVIEW):
+            return super().__call__(decision)
+        self.metrics[decision.phase] += 1
+        ordered = list(tactical_actions(decision, card_profiles=self.base.profiles))
+        if decision.phase == PREVIEW:
+            ordered = diverse_deployments(ordered, ordered[0], 12)
+        return self.select(decision, [(None, action) for action in ordered])
+
+    def choose_ranked(self, decision, options):
+        ranked = sorted(options, key=lambda pair: pair[0], reverse=True)
+        return self.select(decision, ranked[:12])

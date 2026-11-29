@@ -40,17 +40,17 @@ def check_frozen():
 
 
 class League:
-    def __init__(self, stack, cards, preview, needs_search):
+    def __init__(self, stack, cards, preview, needs_search, *, root=ROOT):
         torch.set_num_threads(1)
         self.engine = stack.enter_context(Showdown())
         preview_worker = stack.enter_context(Showdown()) if preview == "rollout" else None
         self.simulator = stack.enter_context(Showdown()) if needs_search else None
-        self.factory = roster_factory(BASELINE, cards, preview_worker, "cpu", "prior", preview)
+        self.factory = roster_factory(root / BASELINE.relative_to(ROOT), cards, preview_worker, "cpu", "prior", preview)
         base = self.factory()
         self.prior = base.draft
         self.rollout = DraftRollout(self.simulator, cards, base.profiles) if self.simulator else None
-        pairwise, _ = load_value(PAIRWISE, "cpu")
-        attention, _ = load_value(ATTENTION, "cpu")
+        pairwise, _ = load_value(root / PAIRWISE.relative_to(ROOT), "cpu")
+        attention, _ = load_value(root / ATTENTION.relative_to(ROOT), "cpu")
         self.ranks = {
             "pairwise": DraftValueRanker(self.prior, pairwise, .035, "neural"),
             "search": DraftValueRanker(self.prior, attention, .035, "neural", self.rollout),

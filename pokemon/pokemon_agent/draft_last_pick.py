@@ -82,13 +82,13 @@ def mean_ci(values):
 
 
 class Experiment:
-    def __init__(self, stack, cards):
+    def __init__(self, stack, cards, *, root=ROOT):
         self.cards = cards
         self.by_id = {card["card_id"]: card for card in cards}
-        self.league = League(stack, cards, "tactical", True)
+        self.league = League(stack, cards, "tactical", True, root=root)
         self.profiles = self.league.factory().profiles
         self.preview = stack.enter_context(CountedShowdown())
-        predictor, _ = load_predictor(PREDICTOR)
+        predictor, _ = load_predictor(root / PREDICTOR.relative_to(ROOT))
         pairwise = self.league.ranks["pairwise"]
         self.hybrid = ForecastDraft(pairwise, predictor, "hybrid", DraftRollout(self.league.simulator, cards, self.profiles))
         self.projection = AdvantageDraft(pairwise, predictor, None, "expanded")

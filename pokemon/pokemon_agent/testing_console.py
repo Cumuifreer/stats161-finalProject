@@ -67,7 +67,7 @@ class PokemonConsole(App):
                 with VerticalScroll():
                     with Horizontal(classes="line"):
                         yield Label("Agent version")
-                        yield Select(options(TESTING),value="frozen",allow_blank=False,id="testing-version")
+                        yield Select(options(TESTING),value="full",allow_blank=False,id="testing-version")
                     with Horizontal(classes="line"):
                         yield Label("Match ID")
                         yield Input(placeholder="Optional • leave blank to watch Pokémon Testing",id="match-id")
@@ -120,6 +120,8 @@ class PokemonConsole(App):
             self.study_rows = rows
 
     def on_select_changed(self,event):
+        if event.value != event.select.value:
+            return
         if event.select.id=="bench-version":
             choices=EXTERNAL_OPPONENTS if event.value in ("champion","scout") else LOCAL_OPPONENTS
             if event.value == "champion":
@@ -154,8 +156,10 @@ class PokemonConsole(App):
             if group=="testing":
                 if not env.get(KEYS[0]):
                     raise ValueError("Official Agent key is missing from your environment file")
-                if version in ("flash","pro") and not env.get("DEEPSEEK_API_KEY"):
+                if version in ("full","flash","pro") and not env.get("DEEPSEEK_API_KEY"):
                     raise ValueError("DeepSeek API key is missing")
+                if version == "full" and not env.get("TYPESAFE_API_KEY"):
+                    raise ValueError("TypeSafe API key is missing")
                 arguments=testing_args(version,self.query_one("#match-id",Input).value.strip())
                 label=TESTING[version]
             else:

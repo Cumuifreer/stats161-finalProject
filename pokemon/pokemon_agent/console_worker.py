@@ -74,17 +74,40 @@ def measured_deepseek():
     return TestingOnly(policy)
 
 
-VARIANTS = {"frozen": "frozen", "heuristic": "heuristic", "flash": "measured_deepseek", "pro": "measured_deepseek"}
+def full():
+    from .release_live import FullTestingAgent
+
+    agent = FullTestingAgent()
+    event("model", label="Frozen Showdown + networks + Jev + Flash", state="starting")
+    return agent
+
+
+VARIANTS = {"full": "full", "frozen": "frozen", "heuristic": "heuristic", "flash": "measured_deepseek",
+            "pro": "measured_deepseek"}
 
 
 def main():
-    from altruagent.official import OfficialAgentClient
-    from altruagent.supervisor import TESTING, run_tournament_forever
+    from dotenv import load_dotenv
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=VARIANTS, required=True)
     parser.add_argument("--match-id")
+    parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[1] / ".env")
+    parser.add_argument("--check", action="store_true", help="Start the local full engine without joining Testing")
     args = parser.parse_args()
+    load_dotenv(args.env_file)
+    if args.variant == "full":
+        from .release_live import preflight
+
+        try:
+            preflight()
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.error(str(error))
+        if args.check:
+            event("model", label="Frozen Showdown + networks + Jev + Flash", state="local preflight passed")
+            return
+    elif args.check:
+        parser.error("--check is available for the full release")
     if not os.getenv("ALTRUAGENT_OFFICIAL_AGENT_KEY"):
         parser.error("Configure ALTRUAGENT_OFFICIAL_AGENT_KEY")
     if args.variant in ("flash","pro"):
@@ -92,6 +115,9 @@ def main():
             parser.error("Configure DEEPSEEK_API_KEY")
         os.environ["POKEMON_LLM_PROVIDER"] = "deepseek"
         os.environ["POKEMON_LLM_MODEL"] = "deepseek-flash" if args.variant == "flash" else "deepseek-v4-pro"
+
+    from altruagent.official import OfficialAgentClient
+    from altruagent.supervisor import TESTING, run_tournament_forever
 
     class TestingAssignments(OfficialAgentClient):
         def assignments(self):

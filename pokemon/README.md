@@ -1,5 +1,7 @@
 # STAT 161 Pokémon agent
 
+For the frozen Testing release and its portable model bundle, see [Mac handoff](MAC_HANDOFF.md).
+
 The official starter handles AltruAgent authentication, seat discovery and MCP.
 The live adapter and local Pokémon Showdown bridge share player-view decisions,
 legal joint actions and the same policy functions.

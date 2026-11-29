@@ -166,6 +166,8 @@ def test_live_benchmark_counts_completed_records_once(tmp_path):
 def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch):
     pytest.importorskip("dotenv")
     monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-test-fixture")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "local-jev-fixture")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-flash-fixture")
     args = []
 
     class Run:
@@ -191,7 +193,7 @@ def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch)
     async def check():
         app = PokemonConsole(tmp_path, tmp_path / ".env", tmp_path, launcher=launch)
         async with app.run_test(size=(112, 42)) as pilot:
-            app.query_one("#testing-version", Select).value = "heuristic"
+            assert app.query_one("#testing-version", Select).value == "full"
             app.query_one("#match-id", Input).value = "example"
             await pilot.pause()
             assert await pilot.click("#testing-start")
@@ -204,7 +206,7 @@ def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch)
             assert app.runs["testing"].process.poll() == 0
 
     asyncio.run(check())
-    assert args == ["-m", "pokemon_agent.console_worker", "--variant", "heuristic", "--match-id", "example"]
+    assert args == ["-m", "pokemon_agent.console_worker", "--variant", "full", "--match-id", "example"]
     assert "bench" in benchmark_args("joint", "tactical", 1, 1, tmp_path, tmp_path, tmp_path)
 
 
@@ -235,6 +237,7 @@ def test_console_jev_poke_benchmark_bounds_and_credentials(tmp_path, monkeypatch
         notices = []
         monkeypatch.setattr(app, "notify", lambda message, **kwargs: notices.append(message))
         async with app.run_test(size=(112, 42)) as pilot:
+            await pilot.pause()
             app.query_one("TabbedContent").active = "bench-tab"
             app.query_one("#bench-version", Select).value = "champion"
             await pilot.pause()

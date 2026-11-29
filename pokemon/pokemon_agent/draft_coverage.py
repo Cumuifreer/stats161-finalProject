@@ -64,8 +64,8 @@ class SearchLimit:
 
 
 class Coverage(Experiment):
-    def __init__(self, stack, cards):
-        super().__init__(stack, cards)
+    def __init__(self, stack, cards, *, root=ROOT):
+        super().__init__(stack, cards, root=root)
         self.original_cards = [self.by_id[card] for card in self.projection.prior.index]
 
     def rank(self, decision, anchor, model):

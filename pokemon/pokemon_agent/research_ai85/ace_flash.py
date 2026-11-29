@@ -31,7 +31,8 @@ class AceFlashOpponent(ExternalPivot):
             self.process = subprocess.Popen(
                 [sys.executable, "-IB", "-X", "utf8", str(Path(__file__).resolve()), "--ace-worker"],
                 cwd=self.checkout, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
-                env={name: os.environ[name] for name in ("SystemRoot", "DEEPSEEK_API_KEY") if name in os.environ},
+                env={name: os.environ[name] for name in ("SystemRoot", "DEEPSEEK_API_KEY",
+                                                         "POKEMON_ACE_FLASH_ATTEMPTS") if name in os.environ},
             )
             self.api_records = []
             return self
@@ -84,7 +85,7 @@ def serve():
             nonlocal active
             if active is not None:
                 active.close()
-            active = Provider(FLASH, key, limit=2)
+            active = Provider(FLASH, key, limit=int(os.environ.get("POKEMON_ACE_FLASH_ATTEMPTS", "2")))
             super().__init__(active)
 
     class TraceLog(pivot.DecisionLog):
@@ -129,9 +130,9 @@ def serve():
                 active.close()
 
 
-def evaluate(root, cards, args, spec, enhanced):
+def evaluate(root, cards, args, spec, enhanced, our_arm="frozen"):
     if not enhanced:
-        return study.evaluate_arm(root, cards, "ace-code", args, "frozen", spec)
+        return study.evaluate_arm(root, cards, "ace-code", args, our_arm, spec)
     play = lab85.play
 
     def observed(experiment, catalog, seed, seat, enemy, opponent, indexed, candidate):
@@ -141,7 +142,7 @@ def evaluate(root, cards, args, spec, enhanced):
         return result
 
     with patch.object(lab85, "ExternalPivot", AceFlashOpponent), patch.object(lab85, "play", observed):
-        return study.evaluate_arm(root, cards, "ace-code", args, "frozen", spec)
+        return study.evaluate_arm(root, cards, "ace-code", args, our_arm, spec)
 
 
 def main():

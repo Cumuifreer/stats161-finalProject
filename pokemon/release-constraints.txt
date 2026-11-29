@@ -1,0 +1,6 @@
+# Versions used in the CPU decision path during the Windows release regression.
+torch==2.10.0
+numpy==1.26.4
+httpx==0.28.1
+python-dotenv==1.2.4
+textual==8.2.8

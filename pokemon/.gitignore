@@ -14,3 +14,4 @@ __pycache__/
 /checkpoints/policy-lab/
 /benchmark_results/policy-lab/
 /captures/console/
+/release-assets/
