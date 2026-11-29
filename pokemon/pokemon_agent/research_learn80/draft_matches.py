@@ -18,8 +18,7 @@ from .preview_outcome import PreviewOutcome
 from .preview_qualify import LearnedDraft
 
 
-def evaluate(roots, cards, rivals, *args, checkpoint, battle_checkpoint):
-    configure_torch()
+def learned_draft(cards, checkpoint):
     config = read(checkpoint / "config.json")
     net = PreviewOutcome(**config["network"]).eval()
     net.load_state_dict(torch.load(checkpoint / "state_dict.pt", map_location="cpu", weights_only=True))
@@ -44,7 +43,12 @@ def evaluate(roots, cards, rivals, *args, checkpoint, battle_checkpoint):
             self.counts["neural_draft_changes"] += choice != anchor
             return choice
 
-    with patch.object(lab85, "DraftBundles", BoundDraft):
+    return BoundDraft
+
+
+def evaluate(roots, cards, rivals, *args, checkpoint, battle_checkpoint):
+    configure_torch()
+    with patch.object(lab85, "DraftBundles", learned_draft(cards, checkpoint)):
         return EVALUATE(roots, cards, rivals, *args, checkpoint=checkpoint, battle_checkpoint=battle_checkpoint)
 
 

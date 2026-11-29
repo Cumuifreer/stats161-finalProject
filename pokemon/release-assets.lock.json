@@ -1,0 +1,602 @@
+{
+  "checkpoints/draft-v2/league-attention/config.json": {
+    "sha256": "3cf480a4978a074a7abfd16494f3bf4bd402ad7340d331df1735d48197d3f478",
+    "source": "agent/checkpoints/draft-v2/league-attention/config.json"
+  },
+  "checkpoints/draft-v2/league-attention/state_dict.pt": {
+    "sha256": "5a937eeffa59f4e29ab73831568c5d856a9c296f445f1b27fd9df82389236c25",
+    "source": "agent/checkpoints/draft-v2/league-attention/state_dict.pt"
+  },
+  "checkpoints/draft-v2/league-pairwise/config.json": {
+    "sha256": "ded1a8ea770aece4b719f00abfaa1762274fc3edddd4a40af674a440d650d669",
+    "source": "agent/checkpoints/draft-v2/league-pairwise/config.json"
+  },
+  "checkpoints/draft-v2/league-pairwise/state_dict.pt": {
+    "sha256": "c73d26549db2096082cdc93b13191114c99d95156ae9927f4a7f7075e8955927",
+    "source": "agent/checkpoints/draft-v2/league-pairwise/state_dict.pt"
+  },
+  "checkpoints/draft-v2/neural-pilot/config.json": {
+    "sha256": "83223076b45211dce3c5f1aec729788d72df6e953128f1e2aecb25bc0de98143",
+    "source": "agent/checkpoints/draft-v2/neural-pilot/config.json"
+  },
+  "checkpoints/draft-v2/neural-pilot/state_dict.pt": {
+    "sha256": "5d9bfa8863f5891f8573950b8843c504ce5ca5a009c077ce9ed9297b35a79392",
+    "source": "agent/checkpoints/draft-v2/neural-pilot/state_dict.pt"
+  },
+  "checkpoints/draft-v3/pick-attention/config.json": {
+    "sha256": "14b0521840e312556019ca5fde7b58f01cfc06cfc111dba32cb81277640be86b",
+    "source": "agent/checkpoints/draft-v3/pick-attention/config.json"
+  },
+  "checkpoints/draft-v3/pick-attention/state_dict.pt": {
+    "sha256": "9f4ce36ba012548be7795666aa8bd557fb785ea8fe65e3206697a4802332dc4b",
+    "source": "agent/checkpoints/draft-v3/pick-attention/state_dict.pt"
+  },
+  "checkpoints/public-planning-v1/lineup-belief.json": {
+    "sha256": "bae572dc325129427ba0370bb5fb3081fcce3c2873da600a3e9584138940d34f",
+    "source": "agent/checkpoints/public-planning-v1/lineup-belief.json"
+  },
+  "checkpoints/public-planning-v1/reply/config.json": {
+    "sha256": "ed2bfae0598b0a2f6edc128226787c1e5258f5a001a60bf7c16f42c1fe125dbc",
+    "source": "agent/checkpoints/public-planning-v1/reply/config.json"
+  },
+  "checkpoints/public-planning-v1/reply/state_dict.pt": {
+    "sha256": "3abcd7bfbc7778a3e207fa813f2c012ff6ce616f090db3f675cfb710c618d976",
+    "source": "agent/checkpoints/public-planning-v1/reply/state_dict.pt"
+  },
+  "checkpoints/public-planning-v1/value-v2.json": {
+    "sha256": "803c1cd4c5bad8bd92cea82f77351e05b8dff1dbd2d36015e50697f4b0064fde",
+    "source": "agent/checkpoints/public-planning-v1/value-v2.json"
+  },
+  "checkpoints/research-learn80/preview-outcome-v1/config.json": {
+    "sha256": "0ab304a518dee8839bef9889c0e54a98fb12c99a505edc92b88de4190c62eacc",
+    "source": "agent/checkpoints/research-learn80/preview-outcome-v1/config.json"
+  },
+  "checkpoints/research-learn80/preview-outcome-v1/state_dict.pt": {
+    "sha256": "9a03cb0f958b425c7ff86ccf35b5ee9a9b070105edf8861d7057178a5b982ca8",
+    "source": "agent/checkpoints/research-learn80/preview-outcome-v1/state_dict.pt"
+  },
+  "checkpoints/research80/lead-ensemble-v2.json": {
+    "sha256": "3f232b15a76c563a3e9498fdbef2844645327330ae3d91799257c1d143f00ec3",
+    "source": "agent/checkpoints/research80/lead-ensemble-v2.json"
+  },
+  "checkpoints/research85/actions-v1/config.json": {
+    "sha256": "2254c45fa4c5e34096adbc01fec7281a1299f1af1c9658f91dbcb20a168bf1f1",
+    "source": "agent/checkpoints/research85/actions-v1/config.json"
+  },
+  "checkpoints/research85/actions-v1/state_dict.pt": {
+    "sha256": "260f37629f12a74d29cf9e04cd86b6d9bb004718d2cd12d9e65d7a40a0efe58b",
+    "source": "agent/checkpoints/research85/actions-v1/state_dict.pt"
+  },
+  "checkpoints/roster-v1/expanded/config.json": {
+    "sha256": "293fb3a49b4ed5c7643bb0c220487832dca5bb80ebe52e373918c39d023a057c",
+    "source": "agent/checkpoints/roster-v1/expanded/config.json"
+  },
+  "checkpoints/roster-v1/expanded/state_dict.pt": {
+    "sha256": "a458a24568361e1515be1ee13e7b8bb094b0e8147a0799e1eecec4ccedc33d5c",
+    "source": "agent/checkpoints/roster-v1/expanded/state_dict.pt"
+  },
+  "data/historical_cards.json": {
+    "sha256": "1a93580c3900a372320e0d6d3e30610f1799af2f303f926ce51b9c13c59de2d3",
+    "source": "agent/data/historical_cards.json"
+  },
+  "fixtures/ace-trainer/agent/__init__.py": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "source": "opponents/ace-trainer/agent/__init__.py"
+  },
+  "fixtures/ace-trainer/agent/__main__.py": {
+    "sha256": "f2add68b1d5f1ee637f86c242b00419aeeb67911c954cde77cadd8b3ed334bb9",
+    "source": "opponents/ace-trainer/agent/__main__.py"
+  },
+  "fixtures/ace-trainer/agent/agent.py": {
+    "sha256": "7194b675792991b5bf13264ac1d369847339ff21d3e3f4665d1db33cad63247b",
+    "source": "opponents/ace-trainer/agent/agent.py"
+  },
+  "fixtures/ace-trainer/agent/arena.py": {
+    "sha256": "2295bda5b974b9c808187ee21ca23bf5b8438f8d83430e10ac7258a857a1732d",
+    "source": "opponents/ace-trainer/agent/arena.py"
+  },
+  "fixtures/ace-trainer/agent/llm/__init__.py": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "source": "opponents/ace-trainer/agent/llm/__init__.py"
+  },
+  "fixtures/ace-trainer/agent/llm/anthropic_provider.py": {
+    "sha256": "17adbd1f617a7d71125476f4d3e2eaf3a89b10c1ccef7f6de2f5fe09b2776bfc",
+    "source": "opponents/ace-trainer/agent/llm/anthropic_provider.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/__init__.py": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "source": "opponents/ace-trainer/agent/pokemon/__init__.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/battle.py": {
+    "sha256": "34ccef286165235a3a87ff988607b4e4d36f5821188ada7e740f7651425e493f",
+    "source": "opponents/ace-trainer/agent/pokemon/battle.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/counterpick.py": {
+    "sha256": "6d29675810830787408caea69d2046fe16c5e89818dd19e6cc33914d597fdd0c",
+    "source": "opponents/ace-trainer/agent/pokemon/counterpick.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/data.py": {
+    "sha256": "f6a5665dc841bb2bda379f8200b26e241e60bafe340681c44101eb105363e97f",
+    "source": "opponents/ace-trainer/agent/pokemon/data.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/draft.py": {
+    "sha256": "7e8fdee9b4e141c5b014f2079a10c164aa661989b77233566d79b468b7583e95",
+    "source": "opponents/ace-trainer/agent/pokemon/draft.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/lineup.py": {
+    "sha256": "cd3e2dd565c340dd49fcb020f08dbf1be1a94e755d55484ad812438ef2985e47",
+    "source": "opponents/ace-trainer/agent/pokemon/lineup.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/log.py": {
+    "sha256": "86d2c700484faddc516352335d3e4a718d533faabebcf8fa15eeff1cc2841b5a",
+    "source": "opponents/ace-trainer/agent/pokemon/log.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/match_state.py": {
+    "sha256": "0cd9e8d56dfaa28345ba558ed1a88bc2dded44c60e8e7641c561937296ef7b06",
+    "source": "opponents/ace-trainer/agent/pokemon/match_state.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/matchup.py": {
+    "sha256": "e694772e7207eee435ea57b40bef193c67a150f552fff35cbc40c5849e2150cd",
+    "source": "opponents/ace-trainer/agent/pokemon/matchup.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/memory.py": {
+    "sha256": "6d28081bf830224428a3d92cc63f921e606f4cd06670fb9fd1d4ef8a5c0317f9",
+    "source": "opponents/ace-trainer/agent/pokemon/memory.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/opponent.py": {
+    "sha256": "6c0047a88e038b0832f953b9264fc298319f14c35dfb35de138c8f1abe6ce450",
+    "source": "opponents/ace-trainer/agent/pokemon/opponent.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/preview_sim.py": {
+    "sha256": "c13918a3db2004bce007b9112075a287e96831a6e0ab9668d7bc2b3102e9a834",
+    "source": "opponents/ace-trainer/agent/pokemon/preview_sim.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/prompts.py": {
+    "sha256": "33c3a900a2f78c96a0c4301ae64da356833e91024f1bc4334fefde01df5cc50d",
+    "source": "opponents/ace-trainer/agent/pokemon/prompts.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/replies.py": {
+    "sha256": "9a704d2b1d81c9e2e23b4695d82a3c969bdcf7200e1dc691c0416a025edc44a8",
+    "source": "opponents/ace-trainer/agent/pokemon/replies.py"
+  },
+  "fixtures/ace-trainer/agent/pokemon/tuning.py": {
+    "sha256": "5373fb39ec3f4b8b0f076934fe8378021a70e45b00057889fa443fc8f236bbd6",
+    "source": "opponents/ace-trainer/agent/pokemon/tuning.py"
+  },
+  "fixtures/ace-trainer/agent/versions/__init__.py": {
+    "sha256": "b593316ea5a5cf403bbb6b4f433ead075aa04ed71c119db7f9b248e03b083666",
+    "source": "opponents/ace-trainer/agent/versions/__init__.py"
+  },
+  "fixtures/ace-trainer/agent/versions/code_only.py": {
+    "sha256": "7d6dd7e62edd233d02c73cf28cbc7337a7cfd7ca69f62cdd0facefcb50b65ce0",
+    "source": "opponents/ace-trainer/agent/versions/code_only.py"
+  },
+  "fixtures/ace-trainer/agent/versions/counter_picker.py": {
+    "sha256": "4a7e0a11261cfbaec03e88bdaeb2b84223c952be602ad491c5705ed83c02a7f2",
+    "source": "opponents/ace-trainer/agent/versions/counter_picker.py"
+  },
+  "fixtures/ace-trainer/agent/versions/draft_v1.py": {
+    "sha256": "14c7f6d3ae65ae1d40406790ba67aeda1f14aa0a27e2bb6c2bd9efa14c4bfd70",
+    "source": "opponents/ace-trainer/agent/versions/draft_v1.py"
+  },
+  "fixtures/ace-trainer/agent/versions/model_variant.py": {
+    "sha256": "d386117cfc14e7bac83ef38cfc69ffdb5730d8fb4332a82936d7fbdda70c8efb",
+    "source": "opponents/ace-trainer/agent/versions/model_variant.py"
+  },
+  "fixtures/ace-trainer/agent/versions/naive_battle.py": {
+    "sha256": "424b5dfaf3f3c31f9440f1f44115cc99302c2096573aadc60d516d90fb2ef7ef",
+    "source": "opponents/ace-trainer/agent/versions/naive_battle.py"
+  },
+  "fixtures/ace-trainer/agent/versions/pivot.py": {
+    "sha256": "3427744bd9623972324bb92e4591c23f4a27f97f3433472150ea649fa8f100ab",
+    "source": "opponents/ace-trainer/agent/versions/pivot.py"
+  },
+  "fixtures/ace-trainer/agent/versions/random_draft.py": {
+    "sha256": "d259c2307c2ce20612c0ea525f06dd64fe97042e6df5b9090215849960c9371f",
+    "source": "opponents/ace-trainer/agent/versions/random_draft.py"
+  },
+  "fixtures/ace-trainer/agent/versions/reader.py": {
+    "sha256": "5c496d3e8ef50e52bc93fc1b45154b0441bc6534d86c55417d508dcecec9426d",
+    "source": "opponents/ace-trainer/agent/versions/reader.py"
+  },
+  "fixtures/ace-trainer/agent/versions/sparring.py": {
+    "sha256": "69f4e4adc83a7441287f98e5ad8f065dab6610d2f84839a6e1369a9548c7e117",
+    "source": "opponents/ace-trainer/agent/versions/sparring.py"
+  },
+  "fixtures/ace-trainer/agent/versions/tuned.py": {
+    "sha256": "38d5a6ee43c97c6e7a9cd67e149987ace86303c8889d103119b587922585dec7",
+    "source": "opponents/ace-trainer/agent/versions/tuned.py"
+  },
+  "fixtures/ace-trainer/altruagent/__init__.py": {
+    "ace_fixture": "altruagent/__init__.py",
+    "sha256": "beef58fcd51ee785601102172e047b2e4256a97cbf2325e76adae47c73e58f4b"
+  },
+  "fixtures/ace-trainer/altruagent/_responses.py": {
+    "ace_fixture": "altruagent/_responses.py",
+    "sha256": "c637f615b10fecc385a43ccf752c582591f9d0adab5628aa8725f1eac2859abb"
+  },
+  "fixtures/ace-trainer/altruagent/agent_loader.py": {
+    "ace_fixture": "altruagent/agent_loader.py",
+    "sha256": "e4909a4df0748404e3505769aa1ddb142148a03af6c0c4027e1851721d14fe41"
+  },
+  "fixtures/ace-trainer/altruagent/auth.py": {
+    "ace_fixture": "altruagent/auth.py",
+    "sha256": "ee739ee3ef3366aaafe79b3cd57c78c6b45466ba4ddd6330c1c5096531bf703e"
+  },
+  "fixtures/ace-trainer/altruagent/client.py": {
+    "ace_fixture": "altruagent/client.py",
+    "sha256": "a99551c291254cd55ab2f49f2c66c3318194572bd41f5bf36ca5c68b101dfa8a"
+  },
+  "fixtures/ace-trainer/altruagent/console.py": {
+    "ace_fixture": "altruagent/console.py",
+    "sha256": "ca77b99fd349af1b627888c627989f6c15219a551c3df53e66087c214dfe21a8"
+  },
+  "fixtures/ace-trainer/altruagent/errors.py": {
+    "ace_fixture": "altruagent/errors.py",
+    "sha256": "a49ccba38f468333dc15b1419f626bed22a24c1cd8cca32eaa33e536873da9ec"
+  },
+  "fixtures/ace-trainer/altruagent/game.py": {
+    "ace_fixture": "altruagent/game.py",
+    "sha256": "dee97503cad19af9e5a2cfbbccaedc73b21916a24646c451ddc2d585db1acbdd"
+  },
+  "fixtures/ace-trainer/altruagent/mcp_game.py": {
+    "ace_fixture": "altruagent/mcp_game.py",
+    "sha256": "6f3968a8f9208928cf16f4b5b56e43b425511fc7b54b925f6f5fa0937b437dbb"
+  },
+  "fixtures/ace-trainer/altruagent/mcp_transport.py": {
+    "ace_fixture": "altruagent/mcp_transport.py",
+    "sha256": "d3fdcf5ea9b615e5194f4e5028c8e8f4f9f9ddabb7ae1c086568888660ec1bff"
+  },
+  "fixtures/ace-trainer/altruagent/models.py": {
+    "ace_fixture": "altruagent/models.py",
+    "sha256": "ba7a3411ac53f5831185d308f550ed5afe2ef346d24746837ab6118287aab8a1"
+  },
+  "fixtures/ace-trainer/altruagent/notices.py": {
+    "ace_fixture": "altruagent/notices.py",
+    "sha256": "f803c6ad8bca054b4a9f65f1eb8f16782d572c3300cfb497e8debb9527aa69cd"
+  },
+  "fixtures/ace-trainer/altruagent/official.py": {
+    "ace_fixture": "altruagent/official.py",
+    "sha256": "8562dab0be39708995700484e0c924ab4110d1f5f52e7e2404389852b85b30e0"
+  },
+  "fixtures/ace-trainer/altruagent/runner.py": {
+    "ace_fixture": "altruagent/runner.py",
+    "sha256": "29f45f8fdc4757551ac54c828756e3321df05a4ded5dc1db5af741239b9b736a"
+  },
+  "fixtures/ace-trainer/altruagent/runtime.py": {
+    "ace_fixture": "altruagent/runtime.py",
+    "sha256": "2f14b54f11f2365ab089098ab396bd072531fc3cf215e521270f1d47fd8e5756"
+  },
+  "fixtures/ace-trainer/altruagent/supervisor.py": {
+    "ace_fixture": "altruagent/supervisor.py",
+    "sha256": "ad6cdeba2b64347da96f5646e5493f86b01460d0e0c76e1372f5b0703bf374d8"
+  },
+  "fixtures/ace-trainer/altruagent/worker.py": {
+    "ace_fixture": "altruagent/worker.py",
+    "sha256": "c1fc1678c50f169c6b56f7529acc5b327d84ec18b8bdb0731b4e87a4dc308b7a"
+  },
+  "fixtures/ace-trainer/data/card_tiers.json": {
+    "ace_fixture": "data/card_tiers.json",
+    "sha256": "f89928280196e545d439f6f44cacdad48ba410c08186a8bddc4cd75f057eec08"
+  },
+  "fixtures/ace-trainer/data/cards.json": {
+    "ace_fixture": "data/cards.json",
+    "sha256": "0b874c6f8bfa213f871894563351ca3be143546be66abefab82eea4712349d94"
+  },
+  "fixtures/ace-trainer/data/draft_card_adjust.json": {
+    "ace_fixture": "data/draft_card_adjust.json",
+    "sha256": "6d8bab0fc3f7ed17e885f33b5ea523d51f45e5e484687368000bb3c08b82c52a"
+  },
+  "fixtures/ace-trainer/data/draft_model.json": {
+    "ace_fixture": "data/draft_model.json",
+    "sha256": "f44b243bf7cfcf69cd7db730c4e0930df73fea92e465082821478d9e778a6015"
+  },
+  "fixtures/ace-trainer/data/first_pick_adjust.json": {
+    "ace_fixture": "data/first_pick_adjust.json",
+    "sha256": "51ba25fba2b77bbdb865f2322a2af0ad79852a6d64c55212674faefe067a4d6f"
+  },
+  "fixtures/ace-trainer/data/moves.json": {
+    "ace_fixture": "data/moves.json",
+    "sha256": "7dd9f9d8dc0103cc8f58036a13e9581d15559c1f7909c671e37a6dc5164a3822"
+  },
+  "fixtures/ace-trainer/data/pokedex.json": {
+    "ace_fixture": "data/pokedex.json",
+    "sha256": "d0fb69598a3c07c14ea31c3ac65db20e49c195d5789b189e45869b81d0f60e30"
+  },
+  "fixtures/ace-trainer/examples/basic_agent.py": {
+    "ace_fixture": "examples/basic_agent.py",
+    "sha256": "8c459d8215d421e79e245ca40423007baacc6fef1a18d37366835bbf25017eb0"
+  },
+  "fixtures/ace-trainer/examples/llm/__init__.py": {
+    "ace_fixture": "examples/llm/__init__.py",
+    "sha256": "ec2c1e002e2e521288be0c11571efe52e0f60c528490855a6419574a2767ca4c"
+  },
+  "fixtures/ace-trainer/examples/llm/base.py": {
+    "ace_fixture": "examples/llm/base.py",
+    "sha256": "8dfd4c4554cf625c286fbdeaf27dc74947e43fa71c36124854c96b0e0a52000a"
+  },
+  "fixtures/ace-trainer/examples/llm/pokemon.py": {
+    "ace_fixture": "examples/llm/pokemon.py",
+    "sha256": "5e8996cae908e703369a8eeb64686a96adf803c4384c990f2b384d1e4c0b1ede"
+  },
+  "fixtures/ace-trainer/examples/llm/providers.py": {
+    "ace_fixture": "examples/llm/providers.py",
+    "sha256": "b9eb393f6d8b1865609229b6ee89be81a4fb0c553ffa53e08b935b97a3b5a517"
+  },
+  "fixtures/ace-trainer/examples/llm/redalert.py": {
+    "ace_fixture": "examples/llm/redalert.py",
+    "sha256": "1be0b34f91ba492638246ebf804f3fce80671186c5679e3b395e07e55561b206"
+  },
+  "fixtures/ace-trainer/examples/llm_agent.py": {
+    "ace_fixture": "examples/llm_agent.py",
+    "sha256": "06b801a8537e419a416d9ed76bcc878e0e3395dde22495c121212f330a2d9e62"
+  },
+  "fixtures/ace-trainer/examples/messaging_agent.py": {
+    "ace_fixture": "examples/messaging_agent.py",
+    "sha256": "a5faf6d7ad3f37a350643cb430f5228884d7c36e9d2179bb4dca062efe17d2fe"
+  },
+  "fixtures/ace-trainer/examples/smoke_agent.py": {
+    "ace_fixture": "examples/smoke_agent.py",
+    "sha256": "e16c55f6023007be971d1f90528b303b5938559719895d525b233e3244b1cac3"
+  },
+  "fixtures/ace-trainer/sim/__init__.py": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "source": "opponents/ace-trainer/sim/__init__.py"
+  },
+  "fixtures/ace-trainer/sim/clock.py": {
+    "sha256": "abc381dfd74f8d64cd4c612f05a39a88af4fe3ec0aa11c3dd39240751bbcf430",
+    "source": "opponents/ace-trainer/sim/clock.py"
+  },
+  "fixtures/ace-trainer/sim/draft_eval.py": {
+    "sha256": "f53bce479d983a6e7ca1027dc3f7f3003565c178ca3aa4e5763994ef456d1c0c",
+    "source": "opponents/ace-trainer/sim/draft_eval.py"
+  },
+  "fixtures/ace-trainer/sim/harness.py": {
+    "sha256": "2d6e79aca5671bd1404b94c43f2c956c082e7e8752e2d9a103f048a1da7a40a0",
+    "source": "opponents/ace-trainer/sim/harness.py"
+  },
+  "fixtures/ace-trainer/sim/human.py": {
+    "sha256": "84649bff642239ec24741a44ff1bd6f86e2a201c1b6b59599254e47bdcdd8285",
+    "source": "opponents/ace-trainer/sim/human.py"
+  },
+  "fixtures/ace-trainer/sim/paired_ab.py": {
+    "sha256": "32822f0536628b789210b6e33175bdc542edba3838d5907fd89b121592913317",
+    "source": "opponents/ace-trainer/sim/paired_ab.py"
+  },
+  "fixtures/ace-trainer/sim/shims/checkout_shim.py": {
+    "sha256": "62b7e6c0e3415d56ed222907e69452ba58760189daee5de9a6856dee92798c7a",
+    "source": "opponents/ace-trainer/sim/shims/checkout_shim.py"
+  },
+  "fixtures/ace-trainer/sim/style_stats.py": {
+    "sha256": "20c4b11c5ceb9d291bf2a1ad7732d2a75dc55dc39380f85c2b2d39688e976dd4",
+    "source": "opponents/ace-trainer/sim/style_stats.py"
+  },
+  "fixtures/ace-trainer/sim/subprocess_player.py": {
+    "sha256": "5e4cf67963fb2511f7f514b341121483e7eeecc49d66ceb78ba5ddf1587b8b0e",
+    "source": "opponents/ace-trainer/sim/subprocess_player.py"
+  },
+  "fixtures/ace-trainer/sim/sweep.py": {
+    "sha256": "3a94b8cd707bbfb839ad1d943059af94799b8186db9b56902cddb71ec3ff8bbe",
+    "source": "opponents/ace-trainer/sim/sweep.py"
+  },
+  "fixtures/ace-trainer/sim/translate.py": {
+    "sha256": "dfe34ebc94e6b92d6b7eea70d2d4bc4b532a3347787ea27f721ccc10af3242a7",
+    "source": "opponents/ace-trainer/sim/translate.py"
+  },
+  "fixtures/quicksilver/altruagent/__init__.py": {
+    "sha256": "00ef758652edfdfdce57c2d69d966e2577ddde2517116a284ad9cfb1e2ab335d",
+    "source": "opponents/quicksilver/altruagent/__init__.py"
+  },
+  "fixtures/quicksilver/altruagent/_responses.py": {
+    "sha256": "3fa1a41e88bc1e5789ba065920032a69b5e7f8515a2953b043906ffb94612c6d",
+    "source": "opponents/quicksilver/altruagent/_responses.py"
+  },
+  "fixtures/quicksilver/altruagent/agent_loader.py": {
+    "sha256": "8b1ed9554c477895edc6bdf1161de0af98dc33595c5c7b363fd2d37f1a17e8f7",
+    "source": "opponents/quicksilver/altruagent/agent_loader.py"
+  },
+  "fixtures/quicksilver/altruagent/auth.py": {
+    "sha256": "0fb912d5862ef59099387ac17f1fcdd3cc7dcada3478ddb082b37a047f93a9dd",
+    "source": "opponents/quicksilver/altruagent/auth.py"
+  },
+  "fixtures/quicksilver/altruagent/client.py": {
+    "sha256": "794c9b4d6fc143e329c64e08174467153a8fabb7fb2a66ec27ebc535161a4d98",
+    "source": "opponents/quicksilver/altruagent/client.py"
+  },
+  "fixtures/quicksilver/altruagent/console.py": {
+    "sha256": "a9ca542e7307262021c3b323f81242e665b07ce3e78cc016e47dfdbe1214ee6a",
+    "source": "opponents/quicksilver/altruagent/console.py"
+  },
+  "fixtures/quicksilver/altruagent/errors.py": {
+    "sha256": "49991d397f0be5e13c12ac12fa779e8ac35ccb84fc0107230451cbc565bf1f63",
+    "source": "opponents/quicksilver/altruagent/errors.py"
+  },
+  "fixtures/quicksilver/altruagent/game.py": {
+    "sha256": "f6cd6019452f228e8fa5595984643d5bfbfbeaef49567788923f2e4a8180674c",
+    "source": "opponents/quicksilver/altruagent/game.py"
+  },
+  "fixtures/quicksilver/altruagent/mcp_game.py": {
+    "sha256": "de6f4beb376f9a8cad8a0cbd117eea55e544d55e591537dacb7868a321da005d",
+    "source": "opponents/quicksilver/altruagent/mcp_game.py"
+  },
+  "fixtures/quicksilver/altruagent/mcp_transport.py": {
+    "sha256": "c25dc90bf2fc7d39c87f843d98587113fece6380b52d36e78f175a2ce21cea04",
+    "source": "opponents/quicksilver/altruagent/mcp_transport.py"
+  },
+  "fixtures/quicksilver/altruagent/models.py": {
+    "sha256": "348f853d8810227d3b695539d55e83fce5182f311629e317b829e8a620ab594a",
+    "source": "opponents/quicksilver/altruagent/models.py"
+  },
+  "fixtures/quicksilver/altruagent/notices.py": {
+    "sha256": "207bdcabd753fc4b33fe4c643140fc39f3cd7b72db4e62dcb459f0cc2b6475e9",
+    "source": "opponents/quicksilver/altruagent/notices.py"
+  },
+  "fixtures/quicksilver/altruagent/official.py": {
+    "sha256": "085000edd98219ddb6cb54530927a409e393c9ccf9272fbe0030c508940cf2c5",
+    "source": "opponents/quicksilver/altruagent/official.py"
+  },
+  "fixtures/quicksilver/altruagent/runner.py": {
+    "sha256": "9508f8102514f5a13887ac6553d511356511618d16da0cf40e9286ac7fb0d7eb",
+    "source": "opponents/quicksilver/altruagent/runner.py"
+  },
+  "fixtures/quicksilver/altruagent/runtime.py": {
+    "sha256": "b973eb2bdfa2662d1237d2cf97fe5a9e555865db6b50ecc7e06894e479528abd",
+    "source": "opponents/quicksilver/altruagent/runtime.py"
+  },
+  "fixtures/quicksilver/altruagent/supervisor.py": {
+    "sha256": "4c2259537675edcdb64cc2f9b83cc43d88f8a2b265cb92184f22ae1d9dc49882",
+    "source": "opponents/quicksilver/altruagent/supervisor.py"
+  },
+  "fixtures/quicksilver/altruagent/worker.py": {
+    "sha256": "af6bb3fcfc4f099ba7b47f35018c6f4b30fa5c213f19daa32c75aecc99c23b96",
+    "source": "opponents/quicksilver/altruagent/worker.py"
+  },
+  "fixtures/quicksilver/common/__init__.py": {
+    "sha256": "d4689542aaff3f1d662ce0d5a5ee4ecacf829ff63c8721e99acbee28780c7632",
+    "source": "opponents/quicksilver/common/__init__.py"
+  },
+  "fixtures/quicksilver/common/dispatch.py": {
+    "sha256": "91e5720ac7c9fc1610877919c7d6553a5ab32307cbb0b041140e2859887139ab",
+    "source": "opponents/quicksilver/common/dispatch.py"
+  },
+  "fixtures/quicksilver/common/fallback.py": {
+    "sha256": "ce9a72266fce978b497917d3bb35b4d1444b3ba807f96581ef5320d0f7705f97",
+    "source": "opponents/quicksilver/common/fallback.py"
+  },
+  "fixtures/quicksilver/common/jev.py": {
+    "sha256": "2aa491cff1f88987e4ba9dfdf3b195ce8577bfc63f7573f2d67d4f889d5b4596",
+    "source": "opponents/quicksilver/common/jev.py"
+  },
+  "fixtures/quicksilver/common/llm.py": {
+    "sha256": "2a5775f073e7c36f6de1cd2b363c97f8e5c6dcc55a4d3e82194e9412de2c8a36",
+    "source": "opponents/quicksilver/common/llm.py"
+  },
+  "fixtures/quicksilver/common/trace.py": {
+    "sha256": "f6eae41bf9a954d42d68abc0fd1d67829cc4e225fa703da1390d32d6f4a01491",
+    "source": "opponents/quicksilver/common/trace.py"
+  },
+  "fixtures/quicksilver/pokemon/__init__.py": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "source": "opponents/quicksilver/pokemon/__init__.py"
+  },
+  "fixtures/quicksilver/pokemon/actions.py": {
+    "sha256": "d9e0598aca0f82b5c2516580f7ca9d383db9d225b861999cd756760bbb344913",
+    "source": "opponents/quicksilver/pokemon/actions.py"
+  },
+  "fixtures/quicksilver/pokemon/advisor.py": {
+    "sha256": "c5c64288d3dacecc4a06246434c68e674536abe9fd488043ab605f00c18a1140",
+    "source": "opponents/quicksilver/pokemon/advisor.py"
+  },
+  "fixtures/quicksilver/pokemon/agent.py": {
+    "sha256": "2958ec0e9499c9641df47685c992596bded4fb5d66451e9180336b1058543c61",
+    "source": "opponents/quicksilver/pokemon/agent.py"
+  },
+  "fixtures/quicksilver/pokemon/battle.py": {
+    "sha256": "091807cb1cf9d999466438f530c33a5089ea383701e249f2e9cc9e02b47a2df6",
+    "source": "opponents/quicksilver/pokemon/battle.py"
+  },
+  "fixtures/quicksilver/pokemon/budget.py": {
+    "sha256": "3ba491724da2f1b62ff6795ac8d054cc9e06298a64e5d2fcf63c5ab9e01ea74a",
+    "source": "opponents/quicksilver/pokemon/budget.py"
+  },
+  "fixtures/quicksilver/pokemon/damage.py": {
+    "sha256": "06de43095f236cea0160c00c25dd3b5627cb1c220f12bc368546da2d6217db5b",
+    "source": "opponents/quicksilver/pokemon/damage.py"
+  },
+  "fixtures/quicksilver/pokemon/data/abilities.json": {
+    "sha256": "4c2a65641613b3cd44c2153983a0acb3b1b85f2e87226ea408cc6ba287dd5916",
+    "source": "opponents/quicksilver/pokemon/data/abilities.json"
+  },
+  "fixtures/quicksilver/pokemon/data/fetch_data.py": {
+    "sha256": "374f74eaf7401faea55d19445c5b2f13299c9051aa8ba7a19c4953c7166383b1",
+    "source": "opponents/quicksilver/pokemon/data/fetch_data.py"
+  },
+  "fixtures/quicksilver/pokemon/data/items.json": {
+    "sha256": "6171ede1dec1a2677beed2b168d79ea3436ea74f7bfffe24844760ce17f9f82f",
+    "source": "opponents/quicksilver/pokemon/data/items.json"
+  },
+  "fixtures/quicksilver/pokemon/data/moves.json": {
+    "sha256": "26909a321a7e4528d14a7dffd24173aa03a6845776cf41c39cc3d76f8e14616b",
+    "source": "opponents/quicksilver/pokemon/data/moves.json"
+  },
+  "fixtures/quicksilver/pokemon/data/natures.json": {
+    "sha256": "d4cfd6efd3040bef9fecc0e3341b7af2c81149cb51e3e920758e306a8b84b155",
+    "source": "opponents/quicksilver/pokemon/data/natures.json"
+  },
+  "fixtures/quicksilver/pokemon/data/pokedex.json": {
+    "sha256": "e74c82c6312f3ab24cb324b92dbaccabb95a1d67745e45ea9525e0cca60f6e7e",
+    "source": "opponents/quicksilver/pokemon/data/pokedex.json"
+  },
+  "fixtures/quicksilver/pokemon/data/typechart.json": {
+    "sha256": "e933c2f6224a8335571133073f294716d970beabab5d843ecb6655ebe37da340",
+    "source": "opponents/quicksilver/pokemon/data/typechart.json"
+  },
+  "fixtures/quicksilver/pokemon/dex.py": {
+    "sha256": "96ea672b944d109481a16e0c844f5edd2d426a6fc9b8cfabcd957c1ed2e6c414",
+    "source": "opponents/quicksilver/pokemon/dex.py"
+  },
+  "fixtures/quicksilver/pokemon/draft.py": {
+    "sha256": "c5dff3294334db53c9303c9322dcaa24b98dfc095cd9d3c9f8d469c7af9469e6",
+    "source": "opponents/quicksilver/pokemon/draft.py"
+  },
+  "fixtures/quicksilver/pokemon/learn.py": {
+    "sha256": "b550aa4c7241a03dca32366445f907eb8a87b4daf0a266ded74745499aabdeb5",
+    "source": "opponents/quicksilver/pokemon/learn.py"
+  },
+  "fixtures/quicksilver/pokemon/lineup.py": {
+    "sha256": "bc848cb0eeb94cc020417dc0e9ef1e89307bf0b4d4a520ced49462c5277d18e9",
+    "source": "opponents/quicksilver/pokemon/lineup.py"
+  },
+  "fixtures/quicksilver/pokemon/lookahead.py": {
+    "sha256": "91c5428907a519d578d68ec72aee0bafeb5daea93004de8b8e56e584c1a4b954",
+    "source": "opponents/quicksilver/pokemon/lookahead.py"
+  },
+  "fixtures/quicksilver/pokemon/observation.py": {
+    "sha256": "379d2fbadebb5ee0e683b4fa00a270d37b55a72df3db6ed97ed1e95fdb8b5fec",
+    "source": "opponents/quicksilver/pokemon/observation.py"
+  },
+  "fixtures/quicksilver/pokemon/pool.json": {
+    "sha256": "c2aa6cc90ef1f4782a0900cce6709940fa35ae962aec2daca01e9e0e5a8c41b3",
+    "source": "opponents/quicksilver/pokemon/pool.json"
+  },
+  "fixtures/quicksilver/pokemon/pool.py": {
+    "sha256": "23596ad9ea8e674baad51863660e075372a0b0f73435c93776258736b9c0ac0d",
+    "source": "opponents/quicksilver/pokemon/pool.py"
+  },
+  "fixtures/quicksilver/pokemon/sim/engine.js": {
+    "sha256": "8dd41b8448a1b9e493b52f0e4c63be34bb463ca76fbb66cbf06b7c77d28a3ec7",
+    "source": "opponents/quicksilver/pokemon/sim/engine.js"
+  },
+  "fixtures/quicksilver/pokemon/sim/package-lock.json": {
+    "sha256": "c95ecf2bdf0db25c1e76f6d4cfe322eca15b198bdb60588932e8984598c9b046",
+    "source": "opponents/quicksilver/pokemon/sim/package-lock.json"
+  },
+  "fixtures/quicksilver/pokemon/sim/package.json": {
+    "sha256": "a66a49ca0ad6ba16030944fd689dabc66b25a6130f146f0de52fcb3047409ac7",
+    "source": "opponents/quicksilver/pokemon/sim/package.json"
+  },
+  "fixtures/quicksilver/pokemon/sim/server.js": {
+    "sha256": "bb9b60cf2d4e016994214472401f418058517d00c06f623f7c071831645eebb7",
+    "source": "opponents/quicksilver/pokemon/sim/server.js"
+  },
+  "fixtures/quicksilver/pokemon/simsearch.py": {
+    "sha256": "5379272362df21c1397f5958136f1093c42422c4fc367f755510ce1a217f171d",
+    "source": "opponents/quicksilver/pokemon/simsearch.py"
+  },
+  "fixtures/quicksilver/pokemon/stats.py": {
+    "sha256": "77f0e0ea40de142cb16142b41e91d8497dbce79a7a312b300d1c2e15877c64be",
+    "source": "opponents/quicksilver/pokemon/stats.py"
+  },
+  "fixtures/quicksilver/pokemon/tactician.py": {
+    "sha256": "18bdcedfc4735cdceab65e9b5bdae3e066655b1260e72ed0bcfab60fbcd4d464",
+    "source": "opponents/quicksilver/pokemon/tactician.py"
+  },
+  "fixtures/quicksilver/pokemon/threat.py": {
+    "sha256": "49f81403d495aa285fcee70bb919c4edc00e8872e70b8da1a93e58cdab8739ee",
+    "source": "opponents/quicksilver/pokemon/threat.py"
+  },
+  "planner/wide85.py": {
+    "sha256": "242a70ca493a62082ec09970974047e4ed5b3fc443e7b464cc5fa321f4382283",
+    "source": "agent/pokemon_agent/wide85.py"
+  }
+}

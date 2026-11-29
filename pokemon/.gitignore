@@ -8,3 +8,10 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+
+# Local research assets and run output
+/research_local/
+/checkpoints/
+/benchmark_results/
+/captures/
+/release-assets/

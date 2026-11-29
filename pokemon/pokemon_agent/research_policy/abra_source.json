@@ -1,0 +1,14 @@
+{
+  "commit": "cc54b902730bc4993c9965f607d1d37c7b74a665",
+  "files": {
+    "LICENSE": "a725c2f7abd076ad37379065301b84b4bed24149c692b50781c4f8fb08c57fc7",
+    "data/regulations.json": "6c7c3e3dd06c14bdab1aac89c648907b8e3f0109bda52f18f1f03017c2c97623",
+    "solver/human/dex.js": "b6485e7a8cf655066c6d7dddf117560ada140f98f1b6d45b242a4f02e5be46ef",
+    "solver/prior/features.js": "f8d68543c5e0610234428a49c9e2f9ff47fb8ce86f479637cf72909111411781",
+    "solver/mag/features.js": "4cd304384c4eac112f96622867fe2cd87095a277afb0b9fc657028a1929d8deb",
+    "solver/mag/infer.js": "71581075cb31d28ee00eeb018f2a969ae45d1d4b73af79c89eaa6f87662ebf81",
+    "solver/mag/model/mag-v1.json": "c720dd9e0696bc3ecda280dff8fa47d74778d1f8d3c74bd7ae10bff4e30f2aa4",
+    "solver/mag/model/doduo-v1.json": "da319ee23b44770af3c5d1c28909c4a6dc44b9d723071e171ec05d46dc3f17a6",
+    "solver/prior/model/freq-v0.json": "37a27896e7d31d1747978895c38612d4321b3c808c12fca77b0433b8bab09587"
+  }
+}

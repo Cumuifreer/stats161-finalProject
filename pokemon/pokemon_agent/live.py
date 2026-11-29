@@ -34,6 +34,9 @@ class LiveAgent:
             folder.mkdir(parents=True, exist_ok=True)
             self.capture = folder / f"{uuid4().hex}.jsonl"
 
+    def choose_decision(self, decision, raw, templates, context):
+        return self.policy(decision)
+
     def choose_action(self, state, context) -> dict:
         if (context.game_type or state.game_name) != GAME_TYPE:
             raise ValueError(f"Expected a {GAME_TYPE} assignment")
@@ -50,12 +53,12 @@ class LiveAgent:
             state.phase, raw, templates, context.agent_id,
             _remaining(state.phase, raw), clock.get("bank_seconds_left"),
         )
-        action = decision.validate(self.policy(decision))
+        action = decision.validate(self.choose_decision(decision, raw, templates, context))
         if self.capture:
             record = {
                 "decision": decision.snapshot(),
                 "action": action,
-                "source": getattr(self.policy, "source", "heuristic"),
+                "source": getattr(self, "source", getattr(self.policy, "source", "heuristic")),
                 "decision_ms": round((monotonic() - started) * 1000, 2),
             }
             if session_id := getattr(context, "session_id", None):
