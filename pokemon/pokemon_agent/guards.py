@@ -6,6 +6,7 @@ search even when they are certain to fail. This module tracks own field entry tu
 the decision stream and rejects or annotates such actions. It has no heavy dependencies.
 """
 
+import os
 from statistics import fmean
 
 # Moves that only work on the user's first turn after entering the field.
@@ -255,6 +256,33 @@ def option_notes(action, decision):
         elif part and _move_info(decision, i, _move(part)).get("category") == "physical":
             notes.append(f"{active[i]['species']} attacks physically at Attack {stage} (heavily reduced damage)")
     return notes
+
+
+# ---------------------------------------------------------------------------
+# v3: optional longer battle search, bounded by the battle bank and per-turn cap
+# ---------------------------------------------------------------------------
+BUDGET_ENV = "POKEMON_MOVE_BUDGET"
+BUDGET_MAX = 9.0          # the live per-decision cap is 17 s; search + LLM + overhead must fit
+BANK_RESERVE = 60.0       # keep this much bank untouched for the endgame
+BANK_TURNS = 10.0         # assume up to this many further searched turns when spreading the bank
+TURN_TOTAL = 14.0         # search + DeepSeek review must finish within this many seconds
+
+
+def search_budget(decision, default):
+    """Search seconds for this decision. Without POKEMON_MOVE_BUDGET the default is unchanged."""
+    raw = os.environ.get(BUDGET_ENV, "").strip()
+    if not raw:
+        return default
+    try:
+        wanted = min(max(float(raw), 1.0), BUDGET_MAX)
+    except ValueError:
+        return default
+    bank = decision.bank_seconds_left
+    if bank is None:
+        return wanted
+    affordable = (bank - BANK_RESERVE) / BANK_TURNS
+    # Never go below the shipped default unless that default itself was larger than asked.
+    return max(min(wanted, affordable), min(default, wanted))
 
 
 def repair(selected, decision, tracker, review):

@@ -139,3 +139,34 @@ def test_nothing_offered_in_normal_positions():
     decision = battle(actions=ALL)
     review = [(ALL, [0.50, 0.49, 0.48])]
     assert situational_options(review, ON_KINGAMBIT, decision, ready(decision)) == []
+
+
+# --- v3: optional longer search ------------------------------------------------
+from pokemon_agent.guards import search_budget
+
+
+def at_bank(bank):
+    return Decision(BATTLE, {"turn": 2, "active": []}, (FAKE,), bank_seconds_left=bank)
+
+
+def test_budget_unchanged_without_setting(monkeypatch):
+    monkeypatch.delenv("POKEMON_MOVE_BUDGET", raising=False)
+    assert search_budget(at_bank(420), 4.6) == 4.6
+
+
+def test_budget_extends_with_full_bank(monkeypatch):
+    monkeypatch.setenv("POKEMON_MOVE_BUDGET", "8")
+    assert search_budget(at_bank(420), 4.6) == 8
+
+
+def test_budget_shrinks_as_bank_drains_but_never_below_default(monkeypatch):
+    monkeypatch.setenv("POKEMON_MOVE_BUDGET", "8")
+    assert search_budget(at_bank(120), 4.6) == 6
+    assert search_budget(at_bank(70), 4.6) == 4.6
+
+
+def test_budget_ignores_bad_or_huge_values(monkeypatch):
+    monkeypatch.setenv("POKEMON_MOVE_BUDGET", "abc")
+    assert search_budget(at_bank(420), 4.6) == 4.6
+    monkeypatch.setenv("POKEMON_MOVE_BUDGET", "60")
+    assert search_budget(at_bank(420), 4.6) == 9.0

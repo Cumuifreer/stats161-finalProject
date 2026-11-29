@@ -118,6 +118,7 @@ class Runtime:
         searched = planner.counts["searched"]
         guarded = planner.counts["guard_replaced"]
         situational = planner.counts["situational_chosen"]
+        extended = planner.counts["budget_extended"]
         metadata = None
         if decision.phase == BATTLE:
             evidence = battle_evidence(raw, templates, seat, self.preview, self.selected, self.indexed)
@@ -140,6 +141,8 @@ class Runtime:
             source += "+guard"
         if planner.counts["situational_chosen"] > situational:
             source += "+situational"
+        if planner.counts["budget_extended"] > extended:
+            source += "+long"
         counts = {"battle": dict(planner.counts), "preview": dict(self.candidate.preview.counts),
                   "draft": dict(self.candidate.draft.counts)}
         return {"action": decision.validate(action), "source": source, "api": records, "metadata": metadata,

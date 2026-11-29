@@ -77,7 +77,7 @@ def review_battle(service, planner, *, last_turn=5):
                 or not all(decision.observation["active"])):
             return selected
         left = min(t for t in (decision.seconds_left or 50., decision.bank_seconds_left or 420.))
-        timeout = min(6.5, left - (perf_counter() - started) - 3.)
+        timeout = min(6.5, left - (perf_counter() - started) - 3., guards.TURN_TOTAL - (perf_counter() - started))
         menu, scores = matches.advice_menu(selected, review)
         if timeout < 2.0 or not scores:
             return selected
@@ -121,7 +121,15 @@ def review_battle(service, planner, *, last_turn=5):
     def plan(decision, seat, evidence, ranked, coarse):
         started = perf_counter()
         review.clear()
-        selected = original_plan(decision, seat, evidence, ranked, coarse)
+        # Add only our own extra seconds and remove exactly those afterwards, so budget changes
+        # the planner makes by itself (e.g. +2.1 s when its reply model activates) are kept.
+        extra = guards.search_budget(decision, planner.move_budget) - planner.move_budget
+        planner.counts["budget_extended"] += extra > 0
+        planner.move_budget += extra
+        try:
+            selected = original_plan(decision, seat, evidence, ranked, coarse)
+        finally:
+            planner.move_budget -= extra
         tracker.update(decision)
         selected, reason = guards.repair(selected, decision, tracker, review)
         if reason:
