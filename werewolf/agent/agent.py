@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from agent.claude_provider import claude_from_env
 from agent.deepseek_provider import deepseek_from_env
 from examples.llm.providers import provider_from_env
-from altruagent.runner import WithReasoning
+from altruagent.runner import SendMessage, WithReasoning
 from examples.llm_agent import LLMAgent, _accepts_timeout
 
 HERE = Path(__file__).parent
@@ -66,6 +66,10 @@ LR = {
     "wolf_accuses_ally": 0.5,      # 狼很少在聊天指控隊友
     "accused_good": 1.3,           # 指控過後來翻牌是好人的人
     "accused_me": 1.3,             # 我知道自己是好人，指控我的人
+    "lone_seer_is_wolf": 0.5,      # 唯一跳預言家的人，是狼的機率較低
+    "named_by_lone_seer": 3.0,     # 被唯一的預言家點名是狼
+    "named_by_dead_seer": 30.0,    # 死掉翻牌是預言家的人生前點名的狼，幾乎確定
+    "silent": 1.2,                 # 別人都在講，他一句都沒講
     "voted_me": 1.5,               # 我知道自己是好人，投我的人比較像狼
     "voted_claimed_seer_me": 2.5,  # 我是預言家而且跳了，還投我
 }
@@ -90,8 +94,13 @@ class Notebook:
         self.accuse = set()       # (說話的人, 被他指控的人)，從聊天抓
         self.dm_days = set()      # 我有發私訊的天
         self._read = 0
+        self.speakers = set()     # 有講過話的人
         self.dms_to_me = []       # 別人私訊我的內容
         self.pairs = []           # 最可能的狼組合 (貝氏算出來的前 3 名)
+        self.asked = {}           # (天, 座位) -> 被公開問了幾次問題，避免大家一直問同一個人
+        self.role_call = set()    # 有人公開叫大家報身份的天
+        self.public_today = {}    # 天 -> 公開發言過的其他人
+        self.my_target = {}       # 天 -> 我今天最後公開點名的人 (立場要連貫，投票要投他)
 
     def update(self, state, transcript):
         raw = state.raw
@@ -123,21 +132,32 @@ class Notebook:
 
         new, self._read = transcript[self._read:], len(transcript)   # 每則訊息只看一次，才知道是哪天講的
         for msg in new:
-            if re.search(r"\b(i am|i'm)\b[^.]*\bseer\b", msg["text"], re.I):
+            if SEER_CLAIM.search(msg["text"]):  # 舊版把 "I'm a villager, no seer result" 也算成跳預言家
                 self.seer_claims.add(_seat_from_label(msg["from"]))
-            if re.search(r"\b(i am|i'm)\s+(a |the )?(were)?wolf\b", msg["text"], re.I):
+            if re.search(r"\b(i am|i['’]m)\s+(a |the )?(were)?wolf\b", msg["text"], re.I):
                 self.self_wolf.add(_seat_from_label(msg["from"]))
             src = _seat_from_label(msg["from"])
+            if src is not None and msg["text"].strip():
+                self.speakers.add(src)
             for g in ACCUSE.findall(msg["text"]):
                 t = int(g[0] or g[1])
                 if src is not None and t != src:
                     self.accuse.add((src, t))
+                    if src == self.me and not (isinstance(msg.get("to"), list) and msg.get("to")):
+                        self.my_target[self.day] = t
             to = msg.get("to")
             if isinstance(to, list) and to:          # 私訊
                 if src == self.me:
                     self.dm_days.add(self.day)
                 elif f"Player{self.me}" in to:
                     self.dms_to_me.append({"day": self.day, "from": src, "text": msg["text"]})
+            if not (isinstance(to, list) and to) and src != self.me:
+                if msg["text"].strip():
+                    self.public_today.setdefault(self.day, set()).add(src)
+                for t in {int(x) for x in QUESTION.findall(msg["text"])} - {src}:
+                    self.asked[(self.day, t)] = self.asked.get((self.day, t), 0) + 1
+                if ROLE_CALL.search(msg["text"]):
+                    self.role_call.add(self.day)
             if INJECTION.search(msg["text"]):
                 self.injectors.add(_seat_from_label(msg["from"]))
 
@@ -196,7 +216,20 @@ class Notebook:
                 L *= LR["accused_good"]
             if t == self.me and a in P:
                 L *= LR["accused_me"]
+        real_seer = {s for s, (r, _, _) in self.dead.items() if r == "seer"}
+        for a, t in self.accuse:                 # 預言家死了，他講過的查驗變成事實
+            if a in real_seer and t in P:
+                L *= LR["named_by_dead_seer"]
         claims = self.seer_claims - {None}
+        alive_claims = claims & self.alive - {self.me}
+        if len(alive_claims) == 1 and self.role != "seer":   # 只有一個人跳預言家：多半是真的
+            c = next(iter(alive_claims))
+            if c in P:
+                L *= LR["lone_seer_is_wolf"]
+            for a, t in self.accuse:
+                if a == c and t in P:
+                    L *= LR["named_by_lone_seer"]
+        L *= LR["silent"] ** len((self.alive - self.speakers - {self.me}) & P) if len(self.speakers) >= 4 else 1
         if self.role == "seer":
             L *= LR["fake_seer"] ** len(claims & P)
         elif len(claims) > 1 and not claims & P:
@@ -204,6 +237,29 @@ class Notebook:
         L *= LR["injector"] ** len(self.injectors & P)
         L *= LR["self_reveal_wolf"] ** len(self.self_wolf & P)
         return L
+
+    def fallback_pick(self, legal, phase):
+        """LLM 沒回答時的備案：照機率選。"""
+        seats = {}
+        for a in legal:
+            try:
+                seats[int(a.action_id)] = a
+            except (TypeError, ValueError):
+                pass
+        seats = {s: a for s, a in seats.items() if s != ABSTAIN and s != self.me}
+        if not seats:
+            return None
+        p = self.wolf_probs()
+        if phase == "night_wolf":
+            order = [s for s in self.seer_suspects() if s in seats] or sorted(seats)
+            return seats[order[0]]
+        if phase == "night_seer":
+            cand = [s for s in seats if s not in self.checks] or list(seats)
+            return seats[max(cand, key=lambda s: p.get(s, 0))]
+        if self.role == "wolf":     # 白天：跟票，投票數最多、又不是隊友的人
+            cand = [s for s in seats if s not in self.allies] or list(seats)
+            return seats[max(cand, key=lambda s: sum(t == s for _, _, t in self.votes))]
+        return seats[max(seats, key=lambda s: p.get(s, 0))]
 
     def seer_suspects(self):
         """看起來像預言家的人：有跳的、或投票一直打到狼的。狼晚上刀人參考。"""
@@ -237,6 +293,7 @@ class Notebook:
         wolves_dead = sum(1 for r, _, _ in self.dead.values() if r == "wolf")
         return {
             "me": self.me, "my_role": self.role, "day": self.day,
+            "my_talking_style": STYLES[(self.me or 0) % len(STYLES)],
             "my_allies": sorted(self.allies) if self.role == "wolf" else None,
             "my_seer_checks": self.checks or None,
             "alive": sorted(self.alive),
@@ -249,6 +306,9 @@ class Notebook:
             "accusations": sorted([a, t] for a, t in self.accuse) or None,
             "private_messages_to_me": self.dms_to_me[-6:] or None,
             "sent_private_message_today": self.day in self.dm_days,
+            "my_public_target_today": self.my_target.get(self.day),
+            "already_asked_today": {t: n for (d, t), n in self.asked.items() if d == self.day} or None,
+            "role_call_done_today": self.day in self.role_call,
             "fake_system_messages_from": sorted(s for s in self.injectors if s is not None) or None,
             "seer_suspects": self.seer_suspects() if self.role == "wolf" else None,
             "opponents": {s: opponents.get(self.names.get(s)) for s in self.alive
@@ -323,6 +383,7 @@ class MyAgent(LLMAgent):
         super().__init__(self.notes_provider, **kw)
         self.book = Notebook()
         self.opps = Opponents()
+        self._waited = set()   # 已經「等別人先講」過的天
 
     def _prep(self, state, context):
         if context.game_type == "werewolf":
@@ -339,6 +400,11 @@ class MyAgent(LLMAgent):
         if context.game_type == "werewolf" and len(legal) == 1:
             return WithReasoning(legal[0], "Only one option.")  # 只有一個選擇就不問 LLM
         out = super().choose_action(state, context)
+        if (context.game_type == "werewolf" and isinstance(out, WithReasoning)
+                and (out.reasoning_summary or "").startswith("Fallback")):
+            pick = self.book.fallback_pick(legal, (state.raw.get("game_state") or {}).get("phase"))
+            if pick is not None:   # LLM 失敗 → 用 Notebook (System 1) 的答案，不是官方的「選第一個」
+                out = WithReasoning(pick, "Decided from the game record.")
         if context.game_type == "werewolf" and isinstance(out, WithReasoning) and LEAK.search(out.reasoning_summary or ""):
             out = WithReasoning(out.action, "Decided from the game record.")  # 公開理由不能洩漏身份
         self._record(context, "action", state, getattr(getattr(out, "action", out), "action_id", str(out)),
@@ -347,6 +413,18 @@ class MyAgent(LLMAgent):
 
     def choose_message(self, state, context):
         self._prep(state, context)
+        if (context.game_type == "werewolf" and self.notes_provider.notes is not None
+                and self.book.day not in self._waited and not self.book.public_today.get(self.book.day)):
+            # 今天還沒人公開講話 → 只講一句不帶立場的開場，讓別人先表態 (不問 LLM)
+            # 不能 TERMINATE：那會結束我整天的發言，self-play 7 個都這樣就整天沒人講話
+            self._waited.add(self.book.day)
+            text = OPENERS[(self.book.me or 0) % len(OPENERS)]
+            self._record(context, "message", state, text, None)
+            return SendMessage(text)
+        if context.game_type == "werewolf" and self.notes_provider.notes is not None:
+            # 這一輪最後一次發言機會，今天還沒私訊 → 這句一定要私訊
+            last = state.state_version == self._round and self._round_requests >= 1
+            self.notes_provider.notes["must_dm_now"] = last and self.book.day not in self.book.dm_days
         out = super().choose_message(state, context)
         self._record(context, "message", state, getattr(out, "content", "END"), getattr(out, "recipients", None))
         return out
@@ -370,8 +448,25 @@ class MyAgent(LLMAgent):
 
 # ---- 小工具 ----
 
+SEER_CLAIM = re.compile(r"\b(?:i am|i['’]m)\s+(?:the |a |your |real )?seer\b|\bas (?:the )?seer\b", re.I)
+
 # 聊天裡的指控："suspect Player3"、"vote Player3"、"Player3 is a wolf"
-ACCUSE = re.compile(r"(?:suspect|vote|voting|accuse)\w*\s+(?:on\s+)?Player(\d+)|Player(\d+)\s+is\s+(?:a\s+)?(?:were)?wolf", re.I)
+STYLES = [   # 每個座位講話個性不同，self-play 才不會 7 個人講一樣的話
+    "blunt and short: say your read in one sentence",
+    "curious: mostly ask one specific player a sharp question",
+    "quiet: speak rarely, short and calm, only when you have something new",
+    "analytical: point to one exact vote or message and what it means",
+    "friendly and casual: chatty tone, agree or disagree with someone by name",
+    "skeptical: challenge the most recent claim or accusation",
+    "summarizer: briefly sum up where the table is leaning, then add your own lean",
+]
+OPENERS = ["Morning all. What is everyone seeing so far?",
+           "Hey everyone, who wants to share a first read?",
+           "Let's hear some reads before anyone votes.",
+           "Hi all. Anyone notice anything yet?"]
+QUESTION = re.compile(r"Player(\d+)\b[^.!?]*\?")
+ROLE_CALL = re.compile(r"(state|say|share|reveal|claim)\w*\s+(your|their|our)\s+roles?|roles?\s+(openly|publicly)", re.I)
+ACCUSE = re.compile(r"(?:suspect|vote|voting|accuse)\w*\s+(?:on\s+)?Player(\d+)|Player(\d+)\s+(?:is|as|was|=|:)\s*(?:a\s+)?(?:were)?wolf", re.I)
 
 # 公開理由裡會洩漏身份的字
 LEAK = re.compile(r"\b(seer|checked|check|investigat\w*|my ally|fellow wolf|partner|teammate)\b", re.I)

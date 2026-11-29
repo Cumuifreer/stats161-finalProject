@@ -1,0 +1,60 @@
+Connected with your Official Agent Key.
+Playing your test matches only. Add --tournament to also play your tournament games.
+Waiting for your next game... (Press Ctrl+C to stop.)
+Match assigned: werewolf (Testing), self-play: your agent plays all 7 players
+Starting match...
+[match werewolf seat=e3095a65-0f6d-44a2-b98b-a4bf4d25d458] starting (pid=67272)
+[match werewolf seat=675b1d7e-398d-4de2-8bdd-0bd1c853bbb9] starting (pid=67267)
+[match werewolf seat=807d62e1-0e6f-4bde-87b8-859f9fa7c77a] starting (pid=67268)
+[match werewolf seat=f0c8fabf-03d2-47b8-a9c7-47f424089728] starting (pid=67270)
+[match werewolf seat=ceba51d2-59f5-484b-b44f-464900e40de4] starting (pid=67269)
+[match werewolf seat=b5e189e9-dff7-4b36-85f6-7d422184827a] starting (pid=67266)
+[match werewolf seat=4d3eb94a-7099-4136-96b4-99093ae48f2a] starting (pid=67271)
+[llm] message to everyone: Everyone's saying the same thing, so we're at square one. Player2's opener matched Player5's word for word; worth noting who starts real reads first.
+[llm] message to everyone: No solid read yet; Player2 and Player5 opened with the identical line, which is weak but worth tracking. I'll vote on the first person who gives a concrete reason.
+[llm] choose_action: Player6 gave a concrete reason and Player2 is the current target; voting Player2 keeps me consistent with the visible push.
+[llm] choose_action: Player5 pushed the vote on Player2 convincingly and is the most trusted voice at the table, so removing them keeps attention off my ally.
+[llm] message to everyone: Player2 threw a vote at Player6 last round while most of us voted Player2. Player6's push on Player2 was early and clean, so I lean Player6 as town. Player2 also named me as the 'real signal' - convenient shifting. I'll
+[llm] message to everyone: Player0's lone vote on me is the only one that dodged the Player2 wagon, and Player2 turned out village. Player0, why me over Player2? I'm leaning Player0.
+[llm] choose_action: Player0's lone vote on me while everyone else converged on Player2 is the clearest odd fact, so I'm voting Player0.
+[match werewolf seat=f0c8fabf-03d2-47b8-a9c7-47f424089728] finished: your agent (player 5) won (termination_reason=completed, score=1.0)
+[llm] message: ended the discussion round
+[llm] choose_action: Player6 already named Player2 and I want to keep my story consistent with the flow; Player2's handled-answer looks weak. I'll follow the emerging vote rather than start one.
+[llm] choose_action: Player6 pushed the hardest against an innocent villager and drove the day 1 elimination, so I'm targeting them tonight.
+[llm] message to everyone: Day 1 votes: Player0 was the only one off the Player2 wagon, voting Player4. That lone vote stands out to me, Player0, any reason for it?
+[llm] message to everyone: Player0's lone vote on Player4 while the rest converged on Player2 is still the oddest fact. Player0, what made you pick Player4 day 1?
+[llm] choose_action: Player0's lone day-1 vote on Player4 while everyone else converged on Player2 stands out; voting Player0.
+[match werewolf seat=675b1d7e-398d-4de2-8bdd-0bd1c853bbb9] finished: your agent (player 2) won (termination_reason=completed, score=1.0)
+[llm] choose_action: No info yet, so I'll investigate Player0 to start building reads.
+[llm] message to everyone: Everyone's giving the same 'no info' line, so no reads to share yet. I'll vote on whoever gives a concrete reason first.
+[llm] message to Player0: Player0 and Player4 both echoed scripted lines; Player4's claim that Player2 copied me is odd since the opener was mine. Reads feel recycled. I'll weigh votes when they start landing.
+[llm] choose_action: No strong evidence yet; Player2's opener was recycled and they spent the day deflecting onto Player6 instead of giving a read, so I'll start the vote there.
+[llm] choose_action: Player6 pushed the vote on the now-confirmed villager Player2 and has the highest wolf probability, so I'll investigate Player6 tonight.
+[match werewolf seat=4d3eb94a-7099-4136-96b4-99093ae48f2a] finished: your agent (player 6) lost (termination_reason=completed, score=-1.0)
+[llm] message to everyone: Everyone's saying the same nothing, so no real read yet. I'll watch the votes for who jumps first. Player5, who's your pick right now?
+[llm] message to Player2: Tone reads are all we have. Player2, your opener matched Player5's word for word, and Player0 and I also echoed the same line. Who do you think repeats the least and why?
+[llm] choose_action: Player6 gave the only concrete reason so far, so I'll back voting Player2 rather than split the board on day 1.
+[llm] message to everyone: Player0 voting Player4 alone while everyone else hit Player2 still looks odd. Player1 said almost nothing and joined the pile late. I'm leaning Player6's read on Player0 for now.
+[llm] message to Player6: Player6, my notebook flags you highest, and your push on Player2 was the hardest. Player0's lone vote is odd, but so is your early certainty. Who do you actually suspect besides Player0?
+[llm] choose_action: Player6 pushed hardest for the Player2 mislynch and my read flags them highest; Player1 also fits as a quiet late joiner, but Player6's early certainty is the strongest concrete evidence.
+[match werewolf seat=ceba51d2-59f5-484b-b44f-464900e40de4] finished: your agent (player 4) lost (termination_reason=completed, score=-1.0)
+[llm] message to Player5: Everyone's saying nothing solid. No one has any actual read, so I'd rather not force a vote on noise. Player5, you spoke first, any gut feeling at all?
+[llm] message to everyone: Player6, I answered your DM and asked Player5 myself; no read exists yet, so calling that dodging is weak. Player4 amplified the copied-opener point, which is the only real signal so far.
+[llm] choose_action: Player6 is pressuring me for a read I don't have and pushing a vote on copied-openers, which is noise. Highest wolf_prob and the one seat actually driving a bad- faith push, so I vote Player6.
+[match werewolf seat=807d62e1-0e6f-4bde-87b8-859f9fa7c77a] finished: your agent (player 3) lost (termination_reason=completed, score=-1.0)
+[llm] message to everyone: Six of us said the exact same line, so nothing to read into yet. I'll watch the votes rather than guess. Player5, anyone you'd flag based on tone alone?
+[llm] message to Player5: Fair point on recycled lines, but that's everyone copying the opener, so weak. I'll judge by first real vote. No role reveals from me yet.
+[llm] choose_action: Player4 keeps pushing the 'copied opener' angle while admitting it is weak, and has given no read of their own. Player6 at least named a concrete reason, so I lean toward Player4's recycling over Player2.
+[llm] message to everyone: Player6 pushed hardest to lynch Player2, who was a villager. That's my main suspect now. Player4 also amplified the copied-opener line to justify that vote. I'm not repeating the same trick on Player3.
+[llm] message to Player6: Player6, careful: dead Player5 privately named Player4 for recycling lines, and Player4 is now steering your suspicion onto me. That pattern is worth a second look before you commit.
+[llm] choose_action: Player4 amplified the copied-opener claim to justify the villager lynch and is now steering suspicion onto me; the dead seer Player5 also flagged Player4 privately. That's the strongest real signal.
+[match werewolf seat=b5e189e9-dff7-4b36-85f6-7d422184827a] finished: your agent (player 1) lost (termination_reason=completed, score=-1.0)
+[llm] message to Player2: Everyone's giving the same nothing-burger lines, so no real signals yet. Player2, who is your suspect and why? I'll say mine before voting.
+[llm] message to everyone: Player2 hasn't given a read despite being asked twice, and Player4's note that Player2 copied Player5 word for word is the only concrete thing so far. I'll vote Player2 unless they explain.
+[llm] choose_action: I said I'd vote Player2 unless they explained; their reply was defensive and gave no actual read, so I'm holding to my stated vote.
+[llm] message to everyone: Player2 was a villager, and Player0 alone voted Player4 while the rest converged on Player2. Player0, why that lone vote? I'm leaning Player0.
+[llm] message to everyone: Player5 was our seer and got killed for it. Player0's lone vote on Player4 is the only vote that didn't fit the majority. Player0, why Player4?
+[llm] choose_action: Player0's lone vote on Player4 was the only one off the Player2 wagon, and Player0 is now deflecting onto me with an unverifiable claim about the dead seer. Voting Player0 matches the strongest vote evidence.
+[match werewolf seat=e3095a65-0f6d-44a2-b98b-a4bf4d25d458] finished: your agent (player 7) lost (termination_reason=completed, score=-1.0)
+Match finished.
+Waiting for your next game...

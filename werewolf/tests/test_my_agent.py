@@ -218,3 +218,75 @@ def test_accusations_and_dms():
     assert [4, 2] in sm["accusations"] and [4, 6] in sm["accusations"]
     assert sm["private_messages_to_me"][0]["from"] == 5 and sm["sent_private_message_today"]
     assert b.wolf_probs()[4] > b.wolf_probs()[3]   # 指控我的人比較可疑
+
+
+def test_seer_claim_not_fooled_by_villager_line():
+    b = Notebook()
+    b.update(state("Your role: VILLAGER"), [
+        {"from": "Player1", "to": "everyone", "text": "I'm a villager, no seer result to share yet."},
+        {"from": "Player4", "to": "everyone", "text": "I’m the seer, Player5 is a wolf"}])
+    assert b.seer_claims == {4}
+
+
+def test_fallback_uses_notebook():
+    class Bad(FakeLLM):
+        def complete_structured(self, *a, **k):
+            from examples.llm.providers import ProviderError
+            raise ProviderError("down")
+    dead = [{"day": 1, "player": "Bot1", "role": "villager", "cause": "vote"}]
+    s = state("Your role: VILLAGER", legal=[0, 3, 4], dead=dead, alive=[0, 2, 3, 4, 5, 6],
+              votes=[{"day": 1, "votes": {"Bot4": "Bot1"}}])
+    out = MyAgent(Bad(None)).choose_action(s, CTX)
+    assert out.action.action_id == "4"     # 投死好人的 4 號，不是官方預設的第一個 (0 號)
+
+
+def test_lone_seer_named_wolf():
+    b = Notebook()
+    b.update(state("Your role: VILLAGER"), [{"from": "Player3", "to": "everyone", "text": "I'm the seer. Player5 is a wolf."}])
+    p = b.wolf_probs()
+    assert max(p, key=p.get) == 5 and p[3] < p[4]
+
+
+def test_no_echo_questions():
+    b = Notebook()
+    b.update(state("Your role: VILLAGER"), [
+        {"from": "Player1", "to": "everyone", "text": "Everyone state your role. Player0, who do you suspect?"},
+        {"from": "Player5", "to": "everyone", "text": "Player0, who is your top suspect?"}])
+    sm = b.summary()
+    assert sm["already_asked_today"] == {0: 2} and sm["role_call_done_today"]
+
+
+def test_opens_softly_when_nobody_spoke():
+    from altruagent.runner import SendMessage
+    llm = FakeLLM({})
+    a = MyAgent(llm)
+    out = a.choose_message(state("Your role: VILLAGER", phase="messaging"), CTX)
+    assert isinstance(out, SendMessage) and out.content   # 沒人講話：一句開場，不結束發言
+    assert not llm.calls                       # 也不花 token
+    b = MyAgent(FakeLLM({}))
+    b.choose_message(state("Your role: VILLAGER", phase="messaging", msgs=[("Player1", "hi all")]), CTX)
+    assert b.book.day not in b._waited         # 有人講過了就正常發言
+
+
+def test_dead_seer_checks_count():
+    dead = [{"day": 2, "player": "Bot6", "role": "seer", "cause": "night_kill"}]
+    b = Notebook()
+    b.update(state("Your role: VILLAGER", dead=dead, alive=[0, 1, 2, 3, 4, 5]), [
+        {"from": "Player6", "to": "everyone", "text": "I'm the seer. Checked Player4 as wolf."}])
+    assert max(b.wolf_probs(), key=b.wolf_probs().get) == 4 and b.wolf_probs()[4] > 0.8
+
+
+def test_each_seat_has_own_style():
+    styles = set()
+    for me in range(7):
+        b = Notebook(); b.me = me
+        styles.add(b.summary()["my_talking_style"])
+    assert len(styles) == 7
+
+
+def test_my_public_target_tracked():
+    b = Notebook()
+    b.update(state("Your role: VILLAGER"), [
+        {"from": "Player2", "to": "everyone", "text": "I suspect Player4, their vote made no sense."},
+        {"from": "Player2", "to": ["Player5"], "text": "vote Player6 with me"}])
+    assert b.summary()["my_public_target_today"] == 4    # 私訊不算公開立場

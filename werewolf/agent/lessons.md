@@ -1,6 +1,15 @@
-- Don't publicly claim 'villager' early; it removes flexibility and creates contradictions later.
-- Killing the seer night 2 backfired because their prior claim still framed me; assess claim value first.
-- I wrongly accused Player5 of voting me when votes show they didn't—verify vote records before accusing.
-- Don't lynch a player just for pushing role claims; that's normal villager behavior, not a wolf tell.
-- Day 2: vote the confirmed wolf (Player1), not a seer-accusing villager; analyze vote records before accusing.
-- Track who actually voted with wolves: Player4's seer vote was real evidence, but confirm before committing publicly.
+- Pushing a seer claim day 1 backfired; attacking claimants early draws suspicion onto yourself.
+- I pressed quiet players 2 and 3 while my ally stayed silent; spread pressure to avoid associating.
+- Voting with the majority on a seer claim is risky; wolves should stay off the leading innocent wagon.
+- Don't echo teammates or shared phrasing; it drew a day-1 wagon on ally 2 and nearly on me.
+- When bussing a wolf ally, build the case first before the seer's death makes your switch look opportunistic.
+- Killing the seer (0) before securing a village mislynch left me outnumbered 2-to-1 with no cover.
+- Unanimous bandwagon votes (7-1) on a villager should signal wolves hiding in the crowd; scrutinize late silent followers like Player2.
+- Ask the seer for reads before they die at night; losing unclaimed checks wasted info.
+- Chasing 'echoed my line' noise got a villager killed; demand concrete suspect reasoning instead of tone nitpicks.
+- Killing the vocal accuser (Player1) night 1 removed a useful distraction and made me look guilty instead.
+- Pointing at abstainers (Player4/6) backfired; abstaining is common for villagers, not a wolf tell.
+- Over-explaining my vote reasoning drew attention; a shorter, vaguer justification would have blended better.
+- Don't over-pressure quiet players like Player6; copying a line isn't wolf-indicative and wastes town attention.
+- Push a concrete vote on your top wolf-probability read (Player4) instead of ending with vague questions.
+- Track who accuses whom; clustered accusations on one player can reveal a coordinated wolf push.
