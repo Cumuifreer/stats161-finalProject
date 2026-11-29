@@ -1,6 +1,6 @@
 # Pokémon release sources
 
-The approved `pokemon-champion-v1-assets.zip` release contains 21 project files. These are the original frozen checkpoint weights and configuration, the frozen planner and the historical card catalog. The ZIP SHA-256 is pinned in the installer. The project and upstream file SHA-256 values are in [release-assets.lock.json](release-assets.lock.json).
+Git tracks the 21 project files in [assets/champion](assets/champion). These are the original frozen checkpoint weights and configuration, the frozen planner and the historical card catalog. The project and upstream file SHA-256 values are in [release-assets.lock.json](release-assets.lock.json).
 
 | Component | Pinned source and terms |
 | --- | --- |

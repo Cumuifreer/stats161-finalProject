@@ -9,16 +9,10 @@ Use native ARM64 Python 3.12, Node.js 24 with npm, and Git. Run these commands f
 ```sh
 git clone https://github.com/Cumuifreer/stats161-finalProject.git
 cd stats161-finalProject/pokemon
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[live,llm,bc,console]' -c release-constraints.txt
-python -m pokemon_agent.release_assets install
-npm ci
-npm ci --prefix release-assets/fixtures/quicksilver/pokemon/sim
-test -f .env || cp .env.example .env
+./setup-mac.sh
 ```
 
-The installer downloads the pinned [Pokémon champion release](https://github.com/Cumuifreer/stats161-finalProject/releases/tag/pokemon-champion-v1) and the pinned upstream fixtures. It validates the release ZIP and all 150 files before installing to `release-assets/`. Re-running it checks your existing assets. A locally downloaded copy of the same release attachment can be supplied with `install --bundle /path/to/pokemon-champion-v1-assets.zip`.
+After a pull, run `./setup-mac.sh` again from `pokemon/`. Setup prepares the Python and Node dependencies, assembles the runtime from the champion files in Git and the pinned upstream fixtures, and checks all 150 file hashes. It also creates `.env` from the template if needed. First-time setup needs network access for dependencies.
 
 Set `ALTRUAGENT_OFFICIAL_AGENT_KEY`, `TYPESAFE_API_KEY` (Jev) and `DEEPSEEK_API_KEY` in your local `.env`.
 

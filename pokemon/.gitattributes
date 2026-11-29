@@ -16,6 +16,8 @@
 /package-lock.json text eol=crlf
 /data/historical_cards.json text eol=crlf
 /data/benchmark-pool-history.bin -text
+/assets/champion/** -text whitespace=cr-at-eol
+/setup-mac.sh text eol=lf
 /checkpoints/public-planning-v1/lineup-belief.json text eol=crlf
 /checkpoints/public-planning-v1/value-v2.json text eol=crlf
 /checkpoints/public-planning-v1/reply/config.json text eol=crlf

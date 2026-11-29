@@ -9,16 +9,13 @@ import os
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
-from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 PROJECT = Path(__file__).resolve().parents[1]
 MANIFEST = PROJECT / "release-assets.lock.json"
+PROJECT_ASSETS = PROJECT / "assets/champion"
 ARCHIVE_SHA256 = "bd9c24669d9718d608e3775ce6d199b8f763106f0f08ef03a859601b7b51ea8c"
-PROJECT_TAG = "pokemon-champion-v1"
-PROJECT_BUNDLE = f"{PROJECT_TAG}-assets.zip"
-PROJECT_URL = f"https://github.com/Cumuifreer/stats161-finalProject/releases/download/{PROJECT_TAG}/{PROJECT_BUNDLE}"
 PROJECT_SHA256 = "2eddf1bc62bd89e2064175e79ee82805c1022f11bbf83b7a13db4d703cfb8076"
 UPSTREAMS = {
     "ace-trainer": ("holmjames/ace-trainer-claude", "b74574abb0c5cb26f3107a4d0a389c0dc25c2a52"),
@@ -39,11 +36,15 @@ def files():
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
 
 
-def verify(root):
-    for name, entry in files().items():
+def _verify_files(root, entries):
+    for name, entry in entries:
         path = root / name
         if not path.is_file() or digest(path) != entry["sha256"]:
             raise ValueError(f"Release asset missing or changed: {name}")
+
+
+def verify(root):
+    _verify_files(root, files().items())
 
 
 def _project_names(manifest):
@@ -51,9 +52,11 @@ def _project_names(manifest):
 
 
 def pack_project(root, destination):
-    verify(root)
+    manifest = files()
+    names = _project_names(manifest)
+    _verify_files(root, ((name, manifest[name]) for name in names))
     with ZipFile(destination, "x") as output:
-        for name in _project_names(files()):
+        for name in names:
             output.writestr(ZipInfo(name), (root / name).read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
 
 
@@ -65,25 +68,23 @@ def _download(url, destination):
 
 
 def install(root, bundle=None):
+    manifest = files()
+    project_names = _project_names(manifest)
+    if bundle is None:
+        _verify_files(PROJECT_ASSETS, ((name, manifest[name]) for name in project_names))
     if root.exists():
-        verify(root)
+        _verify_files(root, manifest.items())
         return
     root.parent.mkdir(parents=True, exist_ok=True)
-    manifest = files()
     with TemporaryDirectory(prefix=".pokemon-assets-", dir=root.parent) as directory, ExitStack() as stack:
         work = Path(directory)
-        if bundle is None:
-            try:
-                bundle = _download(PROJECT_URL, work / PROJECT_BUNDLE)
-            except HTTPError as error:
-                if error.code == 404:
-                    raise ValueError(f"{PROJECT_BUNDLE} is unavailable on GitHub Releases") from error
-                raise
-        if digest(bundle) != PROJECT_SHA256:
-            raise ValueError("Project release ZIP SHA-256 mismatch")
-        project = stack.enter_context(ZipFile(bundle))
-        if sorted(project.namelist()) != _project_names(manifest):
-            raise ValueError("Unexpected files in the project release ZIP")
+        project = None
+        if bundle is not None:
+            if digest(bundle) != PROJECT_SHA256:
+                raise ValueError("Project release ZIP SHA-256 mismatch")
+            project = stack.enter_context(ZipFile(bundle))
+            if sorted(project.namelist()) != project_names:
+                raise ValueError("Unexpected files in the project release ZIP")
         upstreams = {}
         for name, (repo, commit) in UPSTREAMS.items():
             source = _download(f"https://codeload.github.com/{repo}/zip/{commit}", work / f"{name}.zip")
@@ -99,7 +100,7 @@ def install(root, bundle=None):
                     # The frozen Windows fixture includes CRLF copies of upstream files.
                     data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             else:
-                data = project.read(name)
+                data = (PROJECT_ASSETS / name).read_bytes() if project is None else project.read(name)
             if sha256(data).hexdigest() != entry["sha256"]:
                 raise ValueError(f"Release asset SHA-256 mismatch: {name}")
             target = staged / name
@@ -157,7 +158,7 @@ def main():
             operation.add_argument(name, type=Path)
         if command == "pack":
             operation.add_argument("--ace-fixture", type=Path)
-    install_parser = operations.add_parser("install", help=f"Install assets for {PROJECT_TAG}")
+    install_parser = operations.add_parser("install", help="Install the frozen champion assets from this checkout")
     install_parser.add_argument("--directory", type=Path, default=asset_root())
     install_parser.add_argument("--bundle", type=Path, help="Use a local copy of the pinned project release ZIP")
     args = parser.parse_args()
