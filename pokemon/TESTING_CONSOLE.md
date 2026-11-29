@@ -1,10 +1,11 @@
-# Pokémon Testing 终端控制台
+# Pokémon Agent 终端控制台
 
 控制台使用本地 `.env`，界面仅显示凭据是否配置。Mac 用户按 [Mac 交接说明](MAC_HANDOFF.md) 安装依赖和冻结资产，激活 `.venv` 后运行 `python -m pokemon_agent.testing_console`。
 
 | 用途 | 页面与选项 |
 | --- | --- |
 | 官方 Testing | **Testing** 固定使用 **Full champion release (Jev + DeepSeek Flash)**。点击 **Start Testing**，再到仪表板创建或加入 Testing。已有对局可填写 Match ID。 |
+| 正式比赛 | **Tournament** 使用同一完整冠军版。点击 **Start Tournament**，在确认窗口点击 **Connect** 后才连接。 |
 | 完整发布版在本机对战 | **Benchmark** 固定为完整冠军版对 **Public Quicksilver + native Jev 1.14.0**。填写卡池对数，种子留空时随机生成，点击 **Run Benchmark**。每个池打两场换座，两席使用付费 API。 |
 
 完整发布版本机对战从 `release-assets/` 验证冻结资产及依赖。结束后，状态栏显示胜率、我方各阶段的决策 P95 和双方超时及时间银行判负次数。`results/` 保存卡池登记、逐池两席结果和完整汇总，包含双方 P95/P99、模型采纳和改选次数。
@@ -18,8 +19,35 @@ python -m pokemon_agent.testing_console --study benchmark_results/policy-lab/cro
 ```
 
 - **Testing** 显示席位、阶段、动作来源、模型加载和决策耗时。**Stop** 停止该任务。
-- **Live log** 展示两类子进程输出。Ctrl+L 清空屏幕视图，Ctrl+Q 停止任务并退出。运行目录 `captures/console/` 内有独立日志、决策捕获、API 用量和实验产物。
+- **Live log** 展示各运行任务的输出。Ctrl+L 清空屏幕视图，Ctrl+Q 停止任务并退出。运行目录 `captures/console/` 内有独立日志、决策捕获、API 用量和实验产物。
 - Jev 和 DeepSeek 的配置、响应尝试和带计量信息的调用分别显示。金额根据已返回用量和公开单价估算。未返回用量的请求仍计入尝试数。
+
+## 比赛当天
+
+从 `pokemon/` 激活 `.venv`，先跑本地检查，再打开控制台。
+
+```sh
+source .venv/bin/activate
+python -m pokemon_agent.console_worker --tournament --check
+python -m pokemon_agent.testing_console
+```
+
+1. 在平台仪表板确认报名状态、规则和 Self Hosted 配置。轮到比赛时，先停止同一个 Official Agent Key 的 Testing 运行器，再在 **Tournament** 页点击 **Start Tournament → Connect**。
+2. 保持运行器在线。Starter 自动发现分配的 Pokémon 正式席位、续租，并在单场结束后继续等下一场。状态栏显示阶段、动作来源和耗时。**Live log** 显示分配、开赛时限、连接重试和结束结果。Tournament 页保留本次日志目录。
+3. 在比赛结束后点 **Stop Tournament**，或按 **Ctrl+Q** 退出控制台。停止命令会关停运行器，平台上的对局仍按比赛时钟运行。需要重连时，重新进入 Tournament 页手动启动。Starter 会接回仍分配给你的席位。
+
+`run.log` 记录运行器输出，`decisions/*.jsonl` 记录合法动作、来源和决策耗时，`decisions/receipts/*.jsonl` 记录 MCP 提交回执。回退会显示 `clock_fallback`、`timeout_fallback` 或 `worker_error_fallback`。`api-usage.jsonl` 记录实际模型调用结果。比赛席位的恢复状态保存在 `captures/console/tournament-recovery/`，包含已获回执的 Preview 阵容及剩余模型请求预算。
+
+也可以从命令行显式启动 Tournament。以下命令将完整记录写入独立目录，按 **Ctrl+C** 停止。
+
+```sh
+run_dir="$PWD/captures/console/tournament-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$run_dir"
+POKEMON_CAPTURE_DIR="$run_dir/decisions" POKEMON_CONSOLE_USAGE_FILE="$run_dir/api-usage.jsonl" \
+  python -m pokemon_agent.console_worker --tournament 2>&1 | tee "$run_dir/run.log"
+```
+
+如需复查模型接入，`python -m pokemon_agent.release_smoke --tournament` 用本地 Showdown 跑完一场模拟 Tournament，实际调用 Jev 与 Flash。该命令不联系比赛平台。
 
 ## 旧版控制台的验证记录
 

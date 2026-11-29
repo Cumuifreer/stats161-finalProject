@@ -288,8 +288,12 @@ class Telemetry:
                 position=row.get("seat",path.stem[:8])
                 phase=row.get("decision_phase") or decision.get("phase")
                 if phase:
-                    turn=decision.get("observation",{}).get("turn")
-                    self.sites[str(position)]=(phase,turn,row.get("source"),row.get("elapsed_ms",row.get("decision_ms")))
+                    turn=row.get("turn",decision.get("observation",{}).get("turn"))
+                    source = row.get("source")
+                    if row.get("accepted") is False:
+                        source = f"{source} · {row.get('error_code') or 'submission rejected'}"
+                    self.sites.pop(str(position), None)
+                    self.sites[str(position)]=(phase,turn,source,row.get("elapsed_ms",row.get("decision_ms")))
         for path in (*((folder/"results"/"batches").glob("*.json")), *((folder/"results"/"matches").glob("batch-*.json"))):
             if path in self.seen_batches:
                 continue

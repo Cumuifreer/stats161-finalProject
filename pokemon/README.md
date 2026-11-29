@@ -73,8 +73,9 @@ python -m agent --check-tournament --agent pokemon_agent.live:create_llm_agent
 POKEMON_CAPTURE_DIR=captures python -m agent --match --agent pokemon_agent.live:create_llm_agent
 ```
 
-For a course competition assignment, start the verified LLM factory with
-`--tournament`. Gameplay uses the [official Pokémon MCP API](https://api.altruagent-game.com/skill/pokemon).
+For course competition assignments, use the full release's dedicated
+[Tournament controls](TESTING_CONSOLE.md#比赛当天). Gameplay uses the
+[official Pokémon MCP API](https://api.altruagent-game.com/skill/pokemon).
 
 ## Local evaluation
 

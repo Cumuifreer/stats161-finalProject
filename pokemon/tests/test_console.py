@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("textual")
 pytest.importorskip("psutil")
 
-from textual.widgets import Input, RichLog, Select, Static, TabbedContent
+from textual.widgets import Button, Input, RichLog, Select, Static, TabbedContent
 
 from pokemon_agent.console_jobs import (
     ABRA, ALPHAMON, CHAMPIONS_FAST, CHAMPIONS_SEARCH, JEV_POKE, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
@@ -296,3 +296,56 @@ def test_console_full_release_benchmark_uses_bundled_opponent_and_both_keys(tmp_
     assert environment["TYPESAFE_API_KEY"] == "jev-fixture"
     assert environment["DEEPSEEK_API_KEY"] == "flash-fixture"
     assert "ALTRUAGENT_OFFICIAL_AGENT_KEY" not in environment
+
+
+def test_console_tournament_requires_confirmation_and_stops_its_runner(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-official")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "local-jev")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-flash")
+    launches = []
+    stops = []
+
+    def launch(project, folder, arguments, environment, label):
+        launches.append(arguments)
+        log = Queue()
+        log.put('{"console":"tournament","state":"Waiting for Pokémon Tournament"}')
+        process = SimpleNamespace(poll=lambda: process.returncode, returncode=None)
+        run = SimpleNamespace(process=process, folder=folder, phase="Starting", model="Waiting for worker",
+                              label=label, telemetry=Telemetry(), log=log, reader=None, stopper=None)
+
+        def stop():
+            stops.append(arguments)
+            process.returncode = 0
+        run.stop = stop
+        return run
+
+    async def check():
+        app = PokemonConsole(tmp_path, tmp_path / ".env", launcher=launch)
+        async with app.run_test(size=(80, 24)) as pilot:
+            tabs = app.query_one(TabbedContent)
+            assert tabs.active == "testing-tab" and not launches
+            tabs.active = "tournament-tab"
+            await pilot.pause()
+            assert not launches
+            assert await pilot.click("#tournament-start")
+            await pilot.pause()
+            assert not launches
+            assert app.screen.focused.id == "cancel-tournament"
+            await pilot.press("escape")
+            await pilot.pause(0.35)
+            assert not launches
+            assert await pilot.click("#tournament-start")
+            await pilot.pause()
+            assert await pilot.click("#confirm-tournament")
+            await pilot.pause()
+            assert launches == [["-m", "pokemon_agent.console_worker", "--tournament"]]
+            assert tabs.active == "log-tab"
+            assert "Waiting for Pokémon Tournament" in str(app.query_one("#status", Static).render())
+            assert app.query_one("#testing-start", Button).disabled
+            tabs.active = "tournament-tab"
+            await pilot.pause()
+            assert await pilot.click("#tournament-stop")
+            await pilot.pause()
+            assert stops == launches and app.runs["tournament"].process.poll() == 0
+
+    asyncio.run(check())

@@ -1,4 +1,4 @@
-"""Testing-only adapters for the existing policies and starter supervisor."""
+"""Run Pokémon Testing or Tournament assignments through the official Starter."""
 import argparse
 import json
 import os
@@ -82,21 +82,44 @@ def full():
     return agent
 
 
+def tournament():
+    from .tournament_live import FullTournamentAgent
+
+    agent = FullTournamentAgent()
+    event("model", label="Full champion release", state="starting Tournament worker")
+    return agent
+
+
+def _assignment_matches(assignment, *, formal, match_id):
+    if formal:
+        # Older assignments may omit context, but the official tournament
+        # ID must be available for the worker's context and recovery key.
+        return (assignment.game_type == GAME_TYPE and assignment.context in ("tournament", None)
+                and bool(assignment.match_id and assignment.seat_id and assignment.tournament_id))
+    return _testing(assignment) and (match_id is None or assignment.match_id == match_id)
+
+
 VARIANTS = {"full": "full", "frozen": "frozen", "heuristic": "heuristic", "flash": "measured_deepseek",
             "pro": "measured_deepseek"}
 
 
-def main():
+def main(argv=None):
     from dotenv import load_dotenv
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variant", choices=VARIANTS, required=True)
-    parser.add_argument("--match-id")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--variant", choices=VARIANTS, help="Run the selected Testing agent")
+    mode.add_argument("--tournament", action="store_true", help="Play assigned Pokémon Tournament games with the full release")
+    parser.add_argument("--match-id", help="Limit Testing to one match")
     parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[1] / ".env")
-    parser.add_argument("--check", action="store_true", help="Start the local full engine without joining Testing")
-    args = parser.parse_args()
+    parser.add_argument("--check", action="store_true", help="Check the local full engine without contacting the platform")
+    args = parser.parse_args(argv)
+    if args.tournament and args.match_id is not None:
+        parser.error("--match-id is only for Testing")
     load_dotenv(args.env_file)
-    if args.variant == "full":
+    if args.tournament and not os.getenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "").strip():
+        parser.error("Configure ALTRUAGENT_OFFICIAL_AGENT_KEY")
+    if args.tournament or args.variant == "full":
         from .release_live import preflight
 
         try:
@@ -117,22 +140,28 @@ def main():
         os.environ["POKEMON_LLM_MODEL"] = "deepseek-flash" if args.variant == "flash" else "deepseek-v4-pro"
 
     from altruagent.official import OfficialAgentClient
-    from altruagent.supervisor import TESTING, run_tournament_forever
+    from altruagent.supervisor import TESTING, TOURNAMENT, run_tournament_forever
 
-    class TestingAssignments(OfficialAgentClient):
+    class PokemonAssignments(OfficialAgentClient):
         def assignments(self):
-            return [x for x in super().assignments() if _testing(x)
-                    and (args.match_id is None or x.match_id == args.match_id)]
+            return [assignment for assignment in super().assignments()
+                    if _assignment_matches(assignment, formal=args.tournament, match_id=args.match_id)]
+
+    kind = TOURNAMENT if args.tournament else TESTING
+    factory = "tournament" if args.tournament else VARIANTS[args.variant]
+    if args.tournament:
+        # The Starter's seat subprocess reads its control URL from the environment.
+        os.environ["ALTRUAGENT_CONTROL_URL"] = CONTROL_URL
 
     if hasattr(signal,"SIGBREAK"):
         signal.signal(signal.SIGBREAK,signal.default_int_handler)
     try:
-        event("testing", game_type=GAME_TYPE, state="Waiting for Pokémon Testing")
-        with TestingAssignments(control_url=CONTROL_URL,load_env_file=False) as provider:
-            run_tournament_forever(provider,kinds={TESTING},agent_spec=f"{__package__}.console_worker:{VARIANTS[args.variant]}",
+        event(kind, game_type=GAME_TYPE, state=f"Waiting for Pokémon {kind.capitalize()}")
+        with PokemonAssignments(control_url=CONTROL_URL,load_env_file=False) as provider:
+            run_tournament_forever(provider,kinds={kind},agent_spec=f"{__package__}.console_worker:{factory}",
                                    shutdown_join_timeout=3.,log=lambda message: print(message,flush=True))
     except KeyboardInterrupt:
-        event("testing",state="Stopped")
+        event(kind,state="Stopped")
 
 
 if __name__=="__main__":

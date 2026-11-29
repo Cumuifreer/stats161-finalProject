@@ -40,3 +40,8 @@ python -m pokemon_agent.testing_console
 The worker reserves time for submission and applies phase caps of 12 seconds for Draft, 59 for Preview, and 17 per Battle decision, further reduced by the platform clock and Battle bank. Late, invalid, or unavailable advice leaves the local decision in place. A stalled worker returns a legal fallback and is replaced before subsequent decisions. The console records which advisers affected decisions under `captures/console/`.
 
 The Mac deployment completed a two-seat official Testing game with real Jev Preview and Flash Battle advice. The **Benchmark** tab runs the full release against **Public Quicksilver + native Jev 1.14.0**. Set the number of card-pool pairs and press **Run Benchmark**. The release bundle includes the pinned opponent fixture. See the [console guide](TESTING_CONSOLE.md) for logs and results.
+
+The same release powers the separate **Tournament** tab. It starts assignment
+discovery only after you confirm **Connect**. The
+[tournament-day guide](TESTING_CONSOLE.md#比赛当天) covers local preflight,
+startup, action receipts, seat recovery, and stopping.

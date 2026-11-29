@@ -1,4 +1,4 @@
-"""Clock-bounded live bridge for the frozen full Testing agent."""
+"""Clock-bounded live bridge for the frozen full champion."""
 
 import atexit
 import json
@@ -94,7 +94,7 @@ class BoundedWorker:
                     pass
 
 
-class FullTestingAgent(LiveAgent):
+class FullReleaseAgent(LiveAgent):
     def __init__(self, assets=None, *, worker_type=BoundedWorker):
         super().__init__(heuristic)
         self.assets = assets if assets is not None else check_assets()
@@ -107,16 +107,16 @@ class FullTestingAgent(LiveAgent):
         self.last = {}
         atexit.register(self.close)
 
-    def close(self):
+    def _reset_worker(self):
         if self.worker is not None:
             self.worker.close()
             self.worker = None
-        atexit.unregister(self.close)
+        self.ready = False
+        self.restore_next = True
 
-    def choose_action(self, state, context):
-        if getattr(context, "tournament_id", None):
-            raise ValueError("Full release only accepts Testing assignments")
-        return super().choose_action(state, context)
+    def close(self):
+        self._reset_worker()
+        atexit.unregister(self.close)
 
     def choose_decision(self, decision, raw, templates, context):
         entered = monotonic()
@@ -148,11 +148,7 @@ class FullTestingAgent(LiveAgent):
             if interrupted and decision.phase in (PREVIEW, BATTLE):
                 model = JEV if decision.phase == PREVIEW else FLASH
                 self.limits[model] = max(0, self.limits[model] - 1)
-            if self.worker is not None:
-                self.worker.close()
-            self.worker = None
-            self.ready = False
-            self.restore_next = True
+            self._reset_worker()
             reason = "timeout" if isinstance(error, TimeoutError) else "worker_error"
             self.last = {"source": reason + "_fallback", "action": heuristic(decision)}
         for record in self.last.get("api", ()):
@@ -173,12 +169,16 @@ class FullTestingAgent(LiveAgent):
                                 metadata=self.last.get("metadata"))
             if self.last["source"] == "clock_fallback" and self.ready:
                 # The running worker did not observe the lineup returned to the platform.
-                self.worker.close()
-                self.worker = None
-                self.ready = False
-                self.restore_next = True
+                self._reset_worker()
         self.source = self.last["source"]
         return self.last["action"]
+
+
+class FullTestingAgent(FullReleaseAgent):
+    def choose_action(self, state, context):
+        if getattr(context, "tournament_id", None):
+            raise ValueError("Full release only accepts Testing assignments")
+        return super().choose_action(state, context)
 
 
 def preflight():

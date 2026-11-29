@@ -1,10 +1,11 @@
-"""Exercise the full Testing entry locally with real Jev and Flash decisions."""
+"""Exercise the full champion locally with real Jev and Flash decisions."""
 
 import argparse
 import json
 from pathlib import Path
 from random import Random
 import sys
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from dotenv import load_dotenv
@@ -17,7 +18,7 @@ from .research_ai85.providers import FLASH, JEV
 from .sim import FORMAT, Showdown, _draft
 
 
-def exercise():
+def exercise(*, tournament=False):
     from altruagent import DecisionContext
     from .console_worker import full
 
@@ -29,10 +30,16 @@ def exercise():
     finally:
         sys.path.pop(0)
 
-    context = DecisionContext("local-full-release", None, GAME_TYPE, "p1", 0)
+    context = DecisionContext("local-full-release", "local-tournament" if tournament else None, GAME_TYPE, "p1", 0)
     cards = json.loads((assets / "data/historical_cards.json").read_text(encoding="utf-8"))
     pool = Random(314161).sample(cards, 18)
-    agent = full()
+    if tournament:
+        from .tournament_live import FullTournamentAgent
+
+        scratch = TemporaryDirectory(prefix="pokemon-tournament-smoke-")
+        agent = FullTournamentAgent(assets, resume_dir=Path(scratch.name))
+    else:
+        agent = full()
     took = {DRAFT: [], PREVIEW: [], BATTLE: []}
     providers = {}
     counts = {}
@@ -41,10 +48,12 @@ def exercise():
         started = monotonic()
         action = agent.choose_action(state, context)
         took[state.phase].append(round(monotonic() - started, 3))
-        if agent.source.endswith(("timeout_fallback", "worker_error_fallback")):
+        if agent.source.endswith("_fallback"):
             raise RuntimeError(f"Unexpected {agent.source} during {state.phase}")
         if expected:
             expected.validate(action)
+        if tournament:
+            agent.on_action_result({"accepted": True}, context)
         for record in agent.last.get("api", ()):
             providers.setdefault(record["model_requested"], []).append(
                 {key: record.get(key) for key in ("model", "outcome", "accepted", "changed", "reordered")}
@@ -78,9 +87,11 @@ def exercise():
             simulator.call("choose", seat="p1", action=our_lineup)
             reply = simulator.call("choose", seat="p2", action=heuristic(
                 make_decision(PREVIEW, foe["raw"], foe["templates"], "p2")))
-            for version in range(14, 24):
-                if reply["ended"] or any(row["accepted"] for row in providers.get(FLASH, ())):
+            for version in range(14, 514 if tournament else 24):
+                if reply["ended"] or (not tournament and any(row["accepted"] for row in providers.get(FLASH, ()))):
                     break
+                if not reply["views"]:
+                    raise RuntimeError("Showdown has no pending decisions in a running match")
                 for view in reply["views"]:
                     seat = view["seat"]
                     local = make_decision(BATTLE, view["raw"], view["templates"], seat)
@@ -93,10 +104,14 @@ def exercise():
                     reply = simulator.call("choose", seat=seat, action=action)
     finally:
         agent.close()
+        if tournament:
+            scratch.cleanup()
     summary = {"api": providers, "decisions": {phase: len(times) for phase, times in took.items()},
                "max_seconds": {phase: max(times, default=0) for phase, times in took.items()}, "counts": counts}
+    if tournament:
+        summary.update(completed=reply["ended"], winner=reply.get("winner"))
     print(json.dumps(summary, ensure_ascii=True))
-    return 0 if counts.get("battle", {}).get("searched") and all(
+    return 0 if (not tournament or reply["ended"]) and counts.get("battle", {}).get("searched") and all(
         any(row["accepted"] for row in providers.get(model, ())) for model in (JEV, FLASH)
     ) else 1
 
@@ -104,9 +119,10 @@ def exercise():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, default=PROJECT / ".env")
+    parser.add_argument("--tournament", action="store_true", help="Simulate a Tournament context without using the platform")
     args = parser.parse_args()
     load_dotenv(args.env_file)
-    return exercise()
+    return exercise(tournament=args.tournament)
 
 
 if __name__ == "__main__":
