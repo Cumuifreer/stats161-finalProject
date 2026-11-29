@@ -9,22 +9,15 @@ from threading import Thread
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Select, Static, TabbedContent, TabPane
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Static, TabbedContent, TabPane
 
 from .console_jobs import (
-    BENCHMARK, CALIBRATION_LABELS, JEV_OPPONENTS, JEV_POKE, JEV_POKE_MAX_PAIRS,
-    KEYS, NATIVE_PREVIEW_OPPONENTS, TESTING, benchmark_args, launch, read_env, run_folder, testing_args,
+    KEYS, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
+    launch, read_env, release_benchmark_args, run_folder, testing_args,
 )
 from .console_study import StudyProgress
 
 
-def options(choices):
-    return [(label,key) for key,label in choices.items()]
-
-
-LOCAL_OPPONENTS={"tactical":"Tactical","joint":"Joint","heuristic":"Heuristic","random":"Random"}
-EXTERNAL_OPPONENTS={"quicksilver-public":"Quicksilver offline","quicksilver-jev-native":"Quicksilver + Jev",
-                    "ace-code":"Ace Trainer code","pivot":"Pivot"}
 DEFAULT_PAIRS = "4"
 
 
@@ -39,7 +32,8 @@ class PokemonConsole(App):
     TabPane { padding: 0 1; height: 1fr; }
     .line { height: auto; min-height: 3; margin-bottom: 1; }
     .line Label { width: 15; color: $text-muted; padding-top: 1; }
-    .line Select, .line Input { width: 1fr; }
+    .line Input { width: 1fr; }
+    .matchup { height: auto; margin: 1 0; text-style: bold; }
     .buttons { height: 3; }
     Button { margin-right: 1; }
     #live-log { height: 1fr; border: round $primary; }
@@ -47,11 +41,10 @@ class PokemonConsole(App):
     #location { height: auto; color: $text-muted; }
     """
 
-    def __init__(self,project,env_file,fixtures,*,launcher=launch,study=None):
+    def __init__(self,project,env_file,*,launcher=launch,study=None):
         super().__init__()
         self.project=project
         self.env_file=env_file
-        self.fixtures=fixtures
         self.launcher=launcher
         self.runs={}
         self.environment={}
@@ -65,24 +58,18 @@ class PokemonConsole(App):
         with TabbedContent():
             with TabPane("Testing",id="testing-tab"):
                 with VerticalScroll():
-                    with Horizontal(classes="line"):
-                        yield Label("Agent version")
-                        yield Select(options(TESTING),value="full",allow_blank=False,id="testing-version")
+                    yield Static(RELEASE_LABEL, id="testing-agent", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
                         yield Label("Match ID")
                         yield Input(placeholder="Optional • leave blank to watch Pokémon Testing",id="match-id")
                     with Horizontal(classes="buttons"):
                         yield Button("Start Testing",id="testing-start",variant="success")
                         yield Button("Stop",id="testing-stop",variant="error",disabled=True)
-                    yield Static("The Testing dashboard assigns games. This console supervises the existing runner.",classes="hint")
+                    yield Static("Create or join a match on the Testing dashboard.",classes="hint")
             with TabPane("Benchmark",id="bench-tab"):
                 with VerticalScroll():
-                    with Horizontal(classes="line"):
-                        yield Label("Agent")
-                        yield Select(options(BENCHMARK),value="joint",allow_blank=False,id="bench-version")
-                    with Horizontal(classes="line"):
-                        yield Label("Opponent")
-                        yield Select(options(LOCAL_OPPONENTS),value="tactical",allow_blank=False,id="bench-opponent")
+                    yield Static(f"{RELEASE_LABEL}\nvs {QUICKSILVER_JEV_LABEL}",
+                                 id="bench-matchup", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
                         yield Label("Card-pool pairs")
                         yield Input(value=DEFAULT_PAIRS,id="pairs",type="integer")
@@ -92,6 +79,7 @@ class PokemonConsole(App):
                     with Horizontal(classes="buttons"):
                         yield Button("Run Benchmark",id="bench-start",variant="success")
                         yield Button("Stop",id="bench-stop",variant="error",disabled=True)
+                    yield Static("Each pool runs twice with seats swapped. Both sides use paid APIs.",classes="hint")
             with TabPane("Live log",id="log-tab"):
                 yield RichLog(id="live-log",max_lines=1500,markup=False,wrap=True)
             if self.study is not None:
@@ -119,25 +107,6 @@ class PokemonConsole(App):
             table.add_rows(rows)
             self.study_rows = rows
 
-    def on_select_changed(self,event):
-        if event.value != event.select.value:
-            return
-        if event.select.id=="bench-version":
-            choices=EXTERNAL_OPPONENTS if event.value in ("champion","scout") else LOCAL_OPPONENTS
-            if event.value == "champion":
-                choices = choices | CALIBRATION_LABELS
-            elif event.value == "native-preview":
-                choices = NATIVE_PREVIEW_OPPONENTS
-            select=self.query_one("#bench-opponent",Select)
-            select.set_options(options(choices))
-            select.value=next(iter(choices))
-        if event.select.id == "bench-opponent" and event.value == JEV_POKE:
-            pairs = next(iter(self.query("#pairs").results(Input)), None)
-            if pairs is not None and pairs.value == DEFAULT_PAIRS:
-                pairs.value = str(JEV_POKE_MAX_PAIRS)
-        if event.select.id=="testing-version":
-            self.refresh_runs()
-
     def on_button_pressed(self,event):
         group,action=event.button.id.split("-",1)
         if action=="stop":
@@ -152,40 +121,23 @@ class PokemonConsole(App):
             self.environment=read_env(self.env_file)
             env=self.environment.copy()
             folder=run_folder(self.project/"captures/console")
-            version=self.query_one(f"#{group}-version",Select).value
+            if group == "testing" and not env.get(KEYS[0]):
+                raise ValueError("Official Agent key is missing from your environment file")
+            if not env.get("TYPESAFE_API_KEY"):
+                raise ValueError("TypeSafe API key is missing")
+            if not env.get("DEEPSEEK_API_KEY"):
+                raise ValueError("DeepSeek API key is missing")
             if group=="testing":
-                if not env.get(KEYS[0]):
-                    raise ValueError("Official Agent key is missing from your environment file")
-                if version in ("full","flash","pro") and not env.get("DEEPSEEK_API_KEY"):
-                    raise ValueError("DeepSeek API key is missing")
-                if version == "full" and not env.get("TYPESAFE_API_KEY"):
-                    raise ValueError("TypeSafe API key is missing")
-                arguments=testing_args(version,self.query_one("#match-id",Input).value.strip())
-                label=TESTING[version]
+                arguments=testing_args("full",self.query_one("#match-id",Input).value.strip())
             else:
                 pairs=int(self.query_one("#pairs",Input).value)
                 seed=int(self.query_one("#seed",Input).value or 1+randbelow(536870910))
-                opponent=self.query_one("#bench-opponent",Select).value
-                key=env.get("TYPESAFE_API_KEY")
-                if opponent in JEV_OPPONENTS and not key:
-                    raise ValueError("TypeSafe API key is missing")
-                for name in KEYS:
-                    env.pop(name,None)
-                if opponent in JEV_OPPONENTS:
-                    env["TYPESAFE_API_KEY"]=key
+                env.pop(KEYS[0],None)
+                env.pop("OPENAI_API_KEY",None)
                 if not shutil.which("node",path=env.get("PATH")):
                     raise ValueError("Install Node.js to run the Showdown benchmark")
-                arguments=benchmark_args(version,opponent,pairs,seed,folder,self.project,self.fixtures)
-                if version == "native-preview" and opponent == "baseline70":
-                    frozen = self.fixtures / "frozen70" / "pokemon_agent"
-                    if not (frozen / "showdown.cjs").is_file():
-                        raise ValueError(f"Frozen 70% benchmark fixture missing at {frozen}")
-                    env["POKEMON_FROZEN_BASELINE_PACKAGE"] = str(frozen)
-                label=BENCHMARK[version]
-            run=self.launcher(self.project,folder,arguments,env,label)
-            if group == "bench":
-                run.model = {"scout": "Recurrent checkpoint found", "champion": "Frozen champion benchmark",
-                             "native-preview": "CUDA batched Preview comparison"}.get(version, "Local policy")
+                arguments=release_benchmark_args(pairs,seed,folder)
+            run=self.launcher(self.project,folder,arguments,env,RELEASE_LABEL)
             self.runs[group]=run
             self.query_one("#location",Static).update(str(folder))
             self.query_one(TabbedContent).active="log-tab"
@@ -230,7 +182,7 @@ class PokemonConsole(App):
             if not active:
                 code=run.process.returncode
                 run.phase="Stopped" if run.stopper else ("Completed" if code==0 else f"Exited ({code})")
-            sites=run.telemetry.sites
+            sites=run.telemetry.sites if group=="testing" else {}
             phase="  |  ".join(f"{seat} {p}"+(f" turn {turn}" if turn else "")+
                                (f" • {source}" if source else "") +
                                (f" • {elapsed:.0f} ms" if isinstance(elapsed, (float, int)) else "")
@@ -240,18 +192,23 @@ class PokemonConsole(App):
                 status.append(f"Benchmark  •  {run.telemetry.completed_games} completed games")
             if group=="testing":
                 status.append(f"Model  •  {run.model}")
-            elif run.telemetry.scout_decisions:
-                status.append(f"Model  •  Recurrent scout used in {run.telemetry.scout_decisions} decisions")
-            elif run.model:
-                status.append(f"Model  •  {run.model}")
-            if group == "bench" and not active and not run.stopper and run.process.returncode == 0 and (
+            if group == "bench" and not active and not run.stopper and (
                 run.reader is None or not run.reader.is_alive()
             ):
                 for name, wins, games, interval, method in run.telemetry.finish_benchmark(run.folder):
                     score = f"{wins}/{games} wins ({wins / games:.1%})"
-                    scope = f"{name}  •  " if name else ""
+                    scope = f"{name}  •  " if name and name != QUICKSILVER_JEV else ""
                     limits = f"  •  95% {method} {interval[0]:.1%}–{interval[1]:.1%}" if interval else ""
                     status.append(f"{scope}{score}{limits}")
+                summary = run.telemetry.release_summary
+                if clocks := summary.get("candidate_clocks"):
+                    phases = "  ".join(f"{label} {clocks[phase]['p95_ms'] / 1000:.2f}s"
+                                       for phase, label in (("draft", "Draft"), ("team_preview", "Preview"), ("moving", "Battle"))
+                                       if clocks.get(phase, {}).get("p95_ms") is not None)
+                    events = [summary.get("candidate_events", {}), summary.get("opponent_events", {})]
+                    timeouts = sum(value for side in events for event, value in side.items() if event.endswith("_timeout"))
+                    forfeits = sum(side.get("bank_forfeit", 0) for side in events)
+                    status.append(f"P95  •  {phases}  •  Timeouts {timeouts} · Bank forfeits {forfeits}")
             for model,report in run.telemetry.providers.items():
                 entry=costs.setdefault(model,[0,0,0.])
                 entry[0]+=report["attempts"]
@@ -299,17 +256,15 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project",type=Path,default=Path(__file__).resolve().parents[1])
     cli.add_argument("--env-file",type=Path)
-    cli.add_argument("--fixtures",type=Path)
     cli.add_argument("--study", type=Path, help="Optional registered experiment folder to view")
     args=cli.parse_args()
     project=args.project.resolve()
     env_file=(args.env_file or project/".env").resolve()
-    fixtures=(args.fixtures or project.parents[1]/"fixtures").resolve()
     try:
         study = StudyProgress(args.study.resolve()) if args.study is not None else None
     except ValueError as error:
         cli.error(str(error))
-    app=PokemonConsole(project,env_file,fixtures,study=study)
+    app=PokemonConsole(project,env_file,study=study)
     try:
         app.run()
     finally:

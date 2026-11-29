@@ -78,7 +78,7 @@ def full():
     from .release_live import FullTestingAgent
 
     agent = FullTestingAgent()
-    event("model", label="Frozen Showdown + networks + Jev + Flash", state="starting")
+    event("model", label="Full champion release", state="starting")
     return agent
 
 
@@ -104,7 +104,7 @@ def main():
         except (OSError, RuntimeError, ValueError) as error:
             parser.error(str(error))
         if args.check:
-            event("model", label="Frozen Showdown + networks + Jev + Flash", state="local preflight passed")
+            event("model", label="Full champion release", state="local preflight passed")
             return
     elif args.check:
         parser.error("--check is available for the full release")

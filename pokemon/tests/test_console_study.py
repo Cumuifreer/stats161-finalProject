@@ -43,7 +43,7 @@ def test_study_tab_observes_existing_files_without_launching_a_process(tmp_path)
     write(batches / "10.json", pair())
 
     async def scenario():
-        app = PokemonConsole(tmp_path, tmp_path / ".env", tmp_path / "fixtures", study=StudyProgress(tmp_path))
+        app = PokemonConsole(tmp_path, tmp_path / ".env", study=StudyProgress(tmp_path))
         async with app.run_test() as pilot:
             app.query_one(TabbedContent).active = "study-tab"
             await pilot.pause()

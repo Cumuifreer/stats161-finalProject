@@ -8,10 +8,10 @@ from time import perf_counter
 from unittest.mock import patch
 
 import psutil
-from textual.widgets import Input, Select, Static, TabbedContent
+from textual.widgets import Input, Static, TabbedContent
 
 from ..blind85 import used_pools
-from ..console_jobs import ABRA, KEYS, launch
+from ..console_jobs import ABRA, KEYS, benchmark_args, launch
 from ..draft_leaf import CATALOG
 from ..draft_league import pools_for, read, save
 from ..testing_console import PokemonConsole
@@ -41,22 +41,22 @@ async def exercise(project, output, seed, pairs, fixtures=None):
     def local_launch(cwd, folder, args, env, label):
         if args[:2] == ["-m", "pokemon_agent.console_worker"]:
             return launch(cwd, folder, ["-c", TESTING_FIXTURE], env, label)
-        return launch(cwd, folder, args, env, label)
+        # Exercise process coexistence with an offline CLI benchmark.
+        version, opponent = ("champion", ABRA) if fixtures else ("joint", "tactical")
+        offline_args = benchmark_args(version, opponent, pairs, seed, folder, cwd, fixtures)
+        offline_env = {name: value for name, value in env.items() if name not in KEYS}
+        return launch(cwd, folder, offline_args, offline_env, label)
 
-    app = PokemonConsole(project, output / "fixture.env", fixtures or output, launcher=local_launch)
+    app = PokemonConsole(project, output / "fixture.env", launcher=local_launch)
     began = perf_counter()
     async with app.run_test(size=(116, 44)) as pilot:
         tab = app.query_one(TabbedContent)
-        app.query_one("#testing-version", Select).value = "heuristic"
         await pilot.pause()
         if not await pilot.click("#testing-start"):
             raise RuntimeError("The Testing fixture did not start")
         await until(pilot, lambda: app.runs.get("testing") and "Offline fixture" in app.runs["testing"].model)
         testing = app.runs["testing"]
         tab.active = "bench-tab"
-        app.query_one("#bench-version", Select).value = "champion" if fixtures else "joint"
-        await pilot.pause()
-        app.query_one("#bench-opponent", Select).value = ABRA if fixtures else "tactical"
         app.query_one("#pairs", Input).value = str(pairs)
         app.query_one("#seed", Input).value = str(seed)
         await pilot.pause()
@@ -111,7 +111,7 @@ def run(args):
          "benchmark": ["frozen", ABRA] if args.fixtures else ["joint", "tactical"],
          "acceptance_pools_sampled": 0, "api_attempts": 0})
     safe = {key: value for key, value in os.environ.items() if key not in KEYS}
-    with patch.dict(os.environ, safe | {KEYS[0]: FIXTURE_KEY}, clear=True):
+    with patch.dict(os.environ, safe | dict.fromkeys(KEYS[:3], FIXTURE_KEY), clear=True):
         result = asyncio.run(exercise(Path.cwd(), args.output, args.seed, args.pairs, args.fixtures))
     save(args.output / "report.json", result | {"pools": pools})
 

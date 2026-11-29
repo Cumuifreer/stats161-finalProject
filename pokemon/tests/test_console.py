@@ -10,10 +10,11 @@ import pytest
 pytest.importorskip("textual")
 pytest.importorskip("psutil")
 
-from textual.widgets import Input, Select
+from textual.widgets import Input, RichLog, Select, Static, TabbedContent
 
 from pokemon_agent.console_jobs import (
-    ABRA, ALPHAMON, CHAMPIONS_FAST, CHAMPIONS_SEARCH, JEV_POKE, Telemetry, benchmark_args, testing_args as worker_args,
+    ABRA, ALPHAMON, CHAMPIONS_FAST, CHAMPIONS_SEARCH, JEV_POKE, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
+    Telemetry, benchmark_args, testing_args as worker_args,
 )
 from pokemon_agent.blind85 import used_pools
 from pokemon_agent.testing_console import PokemonConsole
@@ -148,19 +149,24 @@ def test_finished_benchmark_surfaces_pair_count_and_interval(tmp_path):
     assert interval == pytest.approx([.01258, 1], rel=1e-4)
 
 
-def test_live_benchmark_counts_completed_records_once(tmp_path):
+@pytest.mark.parametrize("batch_usage", [True, False])
+def test_live_benchmark_counts_completed_records_once(tmp_path, batch_usage):
     batches = tmp_path / "results" / "batches"
     batches.mkdir(parents=True)
     batch = batches / "42.json"
     batch.write_text('{"games": [', "utf8")
-    telemetry = Telemetry()
+    telemetry = Telemetry(batch_usage=batch_usage)
     telemetry.poll(tmp_path)
     assert not telemetry.completed_games
-    batch.write_text(json.dumps({"games": [{"actor": "p1", "winner": "p2"},
+    call = {"model_requested": "jev-1.14.0", "outcome": "response"}
+    batch.write_text(json.dumps({"games": [{"actor": "p1", "winner": "p2", "candidate_api": [call]},
                                             {"actor": "p2", "winner": "p2"}]}), "utf8")
+    if not batch_usage:
+        (tmp_path / "api-usage.jsonl").write_text(json.dumps(call) + "\n", "utf8")
     telemetry.poll(tmp_path)
     telemetry.poll(tmp_path)
     assert telemetry.completed_games == 2
+    assert telemetry.providers["jev-1.14.0"]["attempts"] == 1
 
 
 def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch):
@@ -191,9 +197,10 @@ def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch)
         return Run(folder)
 
     async def check():
-        app = PokemonConsole(tmp_path, tmp_path / ".env", tmp_path, launcher=launch)
+        app = PokemonConsole(tmp_path, tmp_path / ".env", launcher=launch)
         async with app.run_test(size=(112, 42)) as pilot:
-            assert app.query_one("#testing-version", Select).value == "full"
+            assert not list(app.query(Select))
+            assert RELEASE_LABEL in str(app.query_one("#testing-agent", Static).render())
             app.query_one("#match-id", Input).value = "example"
             await pilot.pause()
             assert await pilot.click("#testing-start")
@@ -210,11 +217,7 @@ def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch)
     assert "bench" in benchmark_args("joint", "tactical", 1, 1, tmp_path, tmp_path, tmp_path)
 
 
-def test_console_jev_poke_benchmark_bounds_and_credentials(tmp_path, monkeypatch):
-    pytest.importorskip("dotenv")
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "unrelated-local-test-key")
-    monkeypatch.setattr("pokemon_agent.testing_console.shutil.which", lambda *args, **kwargs: "node")
+def test_jev_poke_research_command_preserves_request_limits(tmp_path):
     fixtures = tmp_path / "fixtures"
     source = fixtures / "jev-poke-9dd680a-review" / "jev-poke-source.zip"
     for file in (source, tmp_path / "runtime-jev-poke-9dd680a" / "manifest.json",
@@ -225,45 +228,71 @@ def test_console_jev_poke_benchmark_bounds_and_credentials(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="2–3 paired pools"):
         benchmark_args("champion", JEV_POKE, 4, 1, tmp_path, tmp_path, fixtures)
 
-    recorded = []
-
-    def launch(project, folder, arguments, environment, label):
-        recorded.append((arguments, environment))
-        return SimpleNamespace(process=SimpleNamespace(poll=lambda: 0, returncode=0), folder=folder,
-                               label=label, telemetry=Telemetry(), log=Queue(), reader=None, stopper=None)
-
-    async def check():
-        app = PokemonConsole(tmp_path, tmp_path / ".env", fixtures, launcher=launch)
-        notices = []
-        monkeypatch.setattr(app, "notify", lambda message, **kwargs: notices.append(message))
-        async with app.run_test(size=(112, 42)) as pilot:
-            await pilot.pause()
-            app.query_one("TabbedContent").active = "bench-tab"
-            app.query_one("#bench-version", Select).value = "champion"
-            await pilot.pause()
-            app.query_one("#bench-opponent", Select).value = JEV_POKE
-            pairs = app.query_one("#pairs", Input)
-            for _ in range(20):
-                if pairs.value == "3":
-                    break
-                await pilot.pause(0.05)
-            assert pairs.value == "3"
-            assert await pilot.click("#bench-start")
-            await pilot.pause()
-            assert recorded == []
-            assert notices == ["TypeSafe API key is missing"]
-            monkeypatch.setenv("TYPESAFE_API_KEY", "local-synthetic-jev-key")
-            app.query_one("#pairs", Input).value = "2"
-            await pilot.pause(0.35)
-            assert await pilot.click("#bench-start")
-            await pilot.pause()
-            assert len(recorded) == 1, notices
-
-    asyncio.run(check())
-    [(arguments, environment)] = recorded
+    arguments = benchmark_args("champion", JEV_POKE, 2, 1, tmp_path, tmp_path, fixtures)
     assert arguments[:2] == ["-m", "pokemon_agent.research_policy.external_matches"]
     assert Path(arguments[arguments.index("--source") + 1]) == source
     assert arguments[arguments.index("--jev-attempts-per-match") + 1] == "8"
     assert arguments[arguments.index("--pairs") + 1] == "2"
-    assert environment["TYPESAFE_API_KEY"] == "local-synthetic-jev-key"
-    assert "DEEPSEEK_API_KEY" not in environment
+
+
+def test_console_full_release_benchmark_uses_bundled_opponent_and_both_keys(tmp_path, monkeypatch):
+    for key in ("TYPESAFE_API_KEY", "DEEPSEEK_API_KEY", "ALTRUAGENT_OFFICIAL_AGENT_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("pokemon_agent.testing_console.shutil.which", lambda *args, **kwargs: "node")
+    env_file = tmp_path / ".env"
+    env_file.write_text("TYPESAFE_API_KEY=jev-fixture\nALTRUAGENT_OFFICIAL_AGENT_KEY=official-fixture\n", "utf8")
+    recorded = []
+
+    def launch(project, folder, arguments, environment, label):
+        recorded.append((arguments, environment, label))
+        results = folder / "results"
+        results.mkdir(parents=True)
+        (results / "matches.json").write_text(json.dumps({"report": {QUICKSILVER_JEV: {
+            "wins": 68, "games": 96, "paired_bootstrap_95": [.6, .8],
+            "candidate_clocks": {"draft": {"p95_ms": 3180}, "team_preview": {"p95_ms": 34590},
+                                 "moving": {"p95_ms": 4210}},
+            "candidate_events": {"draft_timeout": 1},
+            "opponent_events": {"moving_timeout": 2, "bank_forfeit": 1},
+        }}}), encoding="utf-8")
+        log = Queue()
+        log.put("Benchmark worker detail")
+        return SimpleNamespace(process=SimpleNamespace(poll=lambda: 0, returncode=0), folder=folder,
+                               label=label, telemetry=Telemetry(), log=log, reader=None, stopper=None, model=None)
+
+    async def check():
+        app = PokemonConsole(tmp_path, env_file, launcher=launch)
+        notices = []
+        monkeypatch.setattr(app, "notify", lambda message, **kwargs: notices.append(message))
+        async with app.run_test(size=(112, 42)) as pilot:
+            tabs = app.query_one(TabbedContent)
+            tabs.active = "bench-tab"
+            await pilot.pause()
+            assert not list(app.query(Select))
+            matchup = str(app.query_one("#bench-matchup", Static).render())
+            assert RELEASE_LABEL in matchup and QUICKSILVER_JEV_LABEL in matchup
+            app.query_one("#pairs", Input).value = "48"
+            app.query_one("#seed", Input).value = "123456"
+            assert await pilot.click("#bench-start")
+            await pilot.pause()
+            assert notices == ["DeepSeek API key is missing"]
+            assert not recorded
+            with env_file.open("a", encoding="utf8") as stream:
+                stream.write("DEEPSEEK_API_KEY=flash-fixture\n")
+            await pilot.pause(0.35)
+            assert await pilot.click("#bench-start")
+            await pilot.pause()
+            assert len(recorded) == 1, notices
+            assert tabs.active == "log-tab"
+            assert any("Benchmark worker detail" in line.text for line in app.query_one(RichLog).lines)
+            status = str(app.query_one("#status", Static).render())
+            for detail in ("68/96 wins", "Draft 3.18s", "Preview 34.59s", "Battle 4.21s", "Timeouts 3", "Bank forfeits 1"):
+                assert detail in status
+
+    asyncio.run(check())
+    [(arguments, environment, label)] = recorded
+    assert arguments[:-1] == ["-m", "pokemon_agent.release_bench", "--seed", "123456", "--pairs", "48", "--output"]
+    assert Path(arguments[-1]).name == "results"
+    assert label == RELEASE_LABEL
+    assert environment["TYPESAFE_API_KEY"] == "jev-fixture"
+    assert environment["DEEPSEEK_API_KEY"] == "flash-fixture"
+    assert "ALTRUAGENT_OFFICIAL_AGENT_KEY" not in environment

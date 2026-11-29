@@ -22,8 +22,12 @@ def exercise():
     from .console_worker import full
 
     assets = check_assets()
-    sys.path.append(str(assets / "fixtures/ace-trainer"))
-    from sim.translate import _action, _new_state, battle_state, preview_state
+    # The translator imports Ace Trainer's agent.pokemon, while GameState uses the installed SDK.
+    sys.path.insert(0, str(assets / "fixtures/ace-trainer"))
+    try:
+        from sim.translate import _action, _new_state, battle_state, preview_state
+    finally:
+        sys.path.pop(0)
 
     context = DecisionContext("local-full-release", None, GAME_TYPE, "p1", 0)
     cards = json.loads((assets / "data/historical_cards.json").read_text(encoding="utf-8"))

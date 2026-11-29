@@ -18,9 +18,15 @@ import psutil
 from .paired_stats import exact_cluster_interval
 
 
-TESTING = {"full": "Frozen Showdown + networks + Jev + Flash", "frozen": "Frozen roster + Joint",
-           "heuristic": "Heuristic", "flash": "DeepSeek Flash", "pro": "DeepSeek Pro"}
-BENCHMARK = {"joint": "Joint", "tactical": "Tactical", "champion": "Frozen 82.23% champion", "scout": "Champion + recurrent scout"}
+RELEASE_LABEL = "Full champion release (Jev + DeepSeek Flash)"
+QUICKSILVER_JEV = "quicksilver-jev-native"
+QUICKSILVER_JEV_LABEL = "Public Quicksilver + native Jev 1.14.0"
+TESTING = {"full": RELEASE_LABEL, "frozen": "Research: Frozen roster + Joint",
+           "heuristic": "Baseline: Heuristic", "flash": "Baseline: DeepSeek Flash only",
+           "pro": "Baseline: DeepSeek Pro only"}
+BENCHMARK = {"full": RELEASE_LABEL, "joint": "Joint", "tactical": "Tactical",
+             "champion": "Research: Frozen 82.23% offline baseline",
+             "scout": "Research: Frozen baseline + recurrent scout"}
 if os.name == "nt":
     BENCHMARK["native-preview"] = "Frozen vs batched Preview (CUDA research)"
 CALIBRATION = "poke-env-simple-adapted"
@@ -46,7 +52,6 @@ NIDOZO = "nidozo-native-adviser-course"
 ALPHAMON = "alphamon-reconstructed-course"
 JEV_POKE = "jev-poke-typesafe-course"
 JEV_POKE_MAX_PAIRS = 3
-JEV_OPPONENTS = frozenset(("quicksilver-jev-native", JEV_POKE))
 CALIBRATION_LABELS = {
     CALIBRATION: "poke-env adaptation",
     VGC_BENCH: "VGC-Bench BC (course)",
@@ -85,22 +90,36 @@ def testing_args(version, match_id):
             *(["--match-id",match_id] if match_id else [])]
 
 
-def benchmark_args(version, opponent, pairs, seed, folder, project, fixtures):
+def _check_benchmark_inputs(pairs, seed):
     if not 1 <= pairs <= 128 or not 1 <= seed <= 536870911:
         raise ValueError("Pairs must be 1–128 and seed 1–536870911")
+
+
+def release_benchmark_args(pairs, seed, folder):
+    _check_benchmark_inputs(pairs, seed)
+    return ["-m", "pokemon_agent.release_bench", "--seed", str(seed), "--pairs", str(pairs),
+            "--output", str(folder / "results")]
+
+
+def benchmark_args(version, opponent, pairs, seed, folder, project, fixtures):
+    if version == "full":
+        if opponent != QUICKSILVER_JEV:
+            raise ValueError("Select public Quicksilver with native Jev for the full release")
+        return release_benchmark_args(pairs, seed, folder)
+    _check_benchmark_inputs(pairs, seed)
     if version in ("joint","tactical"):
         if opponent not in ("tactical","joint","heuristic","random"):
             raise ValueError("Choose a local CLI opponent for this Agent")
         return ["-m","pokemon_agent","bench","--left",version,"--right",opponent,"--pairs",str(pairs),
                 "--seed",str(seed),"--pair-results"]
-    accepted = {"quicksilver-public", "quicksilver-jev-native", "ace-code", "pivot"}
+    accepted = {"quicksilver-public", QUICKSILVER_JEV, "ace-code", "pivot"}
     if version == "champion":
         accepted.update(CALIBRATION_LABELS)
     if version == "native-preview":
         accepted = NATIVE_PREVIEW_OPPONENTS
     if version not in BENCHMARK or opponent not in accepted:
         raise ValueError("Choose an external research opponent for this Agent")
-    if (opponent=="quicksilver-jev-native" and pairs > 8):
+    if opponent == QUICKSILVER_JEV and pairs > 8:
         raise ValueError("The console Jev pilot supports up to eight paired pools per run")
     if opponent == JEV_POKE and not 2 <= pairs <= JEV_POKE_MAX_PAIRS:
         raise ValueError("Jev-Poke supports 2–3 paired pools at eight attempts per game")
@@ -204,14 +223,15 @@ def calibration_args(opponent, fixtures):
 
 
 class Telemetry:
-    def __init__(self):
+    def __init__(self, *, batch_usage=True):
         self.offsets = {}
         self.seen_batches = set()
         self.providers = {}
         self.sites = {}
-        self.scout_decisions = 0
         self.completed_games = 0
         self.benchmark = None
+        self.release_summary = {}
+        self.batch_usage = batch_usage
 
     def tail(self,path):
         try:
@@ -280,10 +300,10 @@ class Telemetry:
             self.seen_batches.add(path)
             for game in self._games(batch):
                 self.completed_games += 1
-                self.scout_decisions += game.get("learned_scout", {}).get("calls", 0)
-                for field in ("opponent_api","candidate_api","tactical_advice_api","strategy_api"):
-                    for event in game.get(field,[]):
-                        self.usage(event)
+                if self.batch_usage:
+                    for field in ("opponent_api","candidate_api","tactical_advice_api","strategy_api"):
+                        for event in game.get(field,[]):
+                            self.usage(event)
 
     def finish_benchmark(self, folder):
         if self.benchmark is not None:
@@ -293,7 +313,9 @@ class Telemetry:
         try:
             if matches.is_file():
                 report = json.loads(matches.read_text("utf8"))
-                rows = list(self._benchmark_rows(report.get("report", {})))
+                metrics = report.get("report", {})
+                rows = list(self._benchmark_rows(metrics))
+                self.release_summary = metrics.get(QUICKSILVER_JEV, {})
             else:
                 log = (folder / "run.log").read_text("utf8")
                 starts = list(re.finditer(r"(?m)^\{$", log))
@@ -385,7 +407,8 @@ def launch(project,folder,arguments,environment,label):
     mask = tuple(environment[k] for k in KEYS if len(environment.get(k,""))>=12)
     process=subprocess.Popen(command,cwd=project,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL,text=True,encoding="utf8",errors="replace",**windows)
-    run=Run(process,folder,Queue(maxsize=2048),label)
+    telemetry = Telemetry(batch_usage=arguments[:2] != ["-m", "pokemon_agent.release_bench"])
+    run=Run(process,folder,Queue(maxsize=2048),label,telemetry=telemetry)
     (folder/"run.json").write_text(json.dumps({"command":command,"label":label},indent=2)+"\n",encoding="utf8")
 
     def reader():

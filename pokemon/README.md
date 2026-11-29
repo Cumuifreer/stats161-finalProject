@@ -28,8 +28,8 @@ checkpoint recovery, and local validation commands.
 
 ## Course Testing
 
-Use the [Testing console](TESTING_CONSOLE.md) to manage Testing agents and local
-benchmarks from one terminal. See the [research goals](GOALS.md) and
+Use the [Testing console](TESTING_CONSOLE.md) to run the full champion release
+in Testing or benchmark it against public Quicksilver with native Jev. See the [research goals](GOALS.md) and
 [external opponent pool](EXTERNAL_OPPONENTS.md) for current evidence.
 
 Use Python 3.11+ and run these from the `pokemon` directory.

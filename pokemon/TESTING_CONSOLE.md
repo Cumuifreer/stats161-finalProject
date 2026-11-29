@@ -1,6 +1,15 @@
 # Pokémon Testing 终端控制台
 
-控制台用于启动 Testing Agent、运行本地 Benchmark 和查看两个任务的日志。联机任务只接收官方 Starter 分配的 Pokémon Testing 席位。请先在仪表板创建或加入 Testing，必要时输入该局的 Match ID。请使用已有的本地 `.env`。界面只显示凭据是否配置。
+控制台使用本地 `.env`，界面仅显示凭据是否配置。Mac 用户按 [Mac 交接说明](MAC_HANDOFF.md) 安装依赖和冻结资产，激活 `.venv` 后运行 `python -m pokemon_agent.testing_console`。
+
+| 用途 | 页面与选项 |
+| --- | --- |
+| 官方 Testing | **Testing** 固定使用 **Full champion release (Jev + DeepSeek Flash)**。点击 **Start Testing**，再到仪表板创建或加入 Testing。已有对局可填写 Match ID。 |
+| 完整发布版在本机对战 | **Benchmark** 固定为完整冠军版对 **Public Quicksilver + native Jev 1.14.0**。填写卡池对数，种子留空时随机生成，点击 **Run Benchmark**。每个池打两场换座，两席使用付费 API。 |
+
+完整发布版本机对战从 `release-assets/` 验证冻结资产及依赖。结束后，状态栏显示胜率、我方各阶段的决策 P95 和双方超时及时间银行判负次数。`results/` 保存卡池登记、逐池两席结果和完整汇总，包含双方 P95/P99、模型采纳和改选次数。
+
+旧策略和研究对照仍可通过命令行运行。常用入口是 `python -m pokemon_agent.console_worker --help` 和 `python -m pokemon_agent bench --help`。研究对照的命令和资产要求见 [外部对手设置](EXTERNAL_OPPONENTS.md)。
 
 传入 `--study` 可在 Study 页查看已经启动的研究对照。目录内的 `design.json` 决定对手、条件和预登记场数，只有每个条件和双方席位都齐全的批次才计入。表格显示各组完成场数与各条件胜场。该页面只读，退出它会保留外部研究进程。Windows 已用正在写入的五条件实验与完整归档核对页面。 [实际界面核验](benchmark_results/policy-lab/crossed-terminal-v59/console-study-smoke.json) [该批 240 场最终界面核验](benchmark_results/policy-lab/crossed-terminal-v59/console-study-final.json)
 
@@ -8,27 +17,13 @@
 python -m pokemon_agent.testing_console --study benchmark_results/policy-lab/crossed-terminal-live-v59
 ```
 
-从当前 Windows 研究环境的 `pokemon` 目录运行。
-
-```powershell
-$env:PYTHONPATH = 'D:/stats161-finalProject/pokemon/research_local/runtime-tui'
-& 'D:/stats161-finalProject/pokemon/.venv/Scripts/python.exe' -m pokemon_agent.testing_console --env-file 'D:/stats161-finalProject/pokemon/.env'
-```
-
-在其他 Windows 或 macOS 的研究工作树中，先安装依赖，再用相同入口启动。
-
-```sh
-python -m pip install -e '.[console,live,llm,bc]'
-npm ci
-python -m pokemon_agent.testing_console --env-file .env
-```
-
-- **Testing** 可选冻结选秀加 Joint、启发式、DeepSeek Flash 或 DeepSeek Pro。启动后查看席位、当前阶段、动作来源、模型加载与决策耗时。Stop 停止该任务。
-- **Benchmark** 可选本地 Joint、Tactical 或研究冠军与循环搜索提名器。研究对手需要保存的 Ace 和 Quicksilver 目录。冻结冠军还可选 poke-env、VGC-Bench BC、ChampTeams Arena、EZPE、RotomAI BC/AWR、ABRA DODUO、Jev-Poke 和已准备 Windows 推理环境的 Showdown Brain。启动前会检查所选对手对应的本地权重、策略运行时及解析器。研究 Benchmark 会把控制台登记的卡池纳入后续去重。若把归档移到别处，传入 `--fixtures`。Quicksilver＋Jev 和 Jev-Poke 均使用 TypeSafe 凭据。前者支持最多八个换座卡池，Jev-Poke 支持二至三个池、每局最多八次请求、整次最多 48 次。 [外部对手设置](EXTERNAL_OPPONENTS.md)
+- **Testing** 显示席位、阶段、动作来源、模型加载和决策耗时。**Stop** 停止该任务。
 - **Live log** 展示两类子进程输出。Ctrl+L 清空屏幕视图，Ctrl+Q 停止任务并退出。运行目录 `captures/console/` 内有独立日志、决策捕获、API 用量和实验产物。
 - Jev 和 DeepSeek 的配置、响应尝试和带计量信息的调用分别显示。金额根据已返回用量和公开单价估算。未返回用量的请求仍计入尝试数。
 
-Windows 上已通过 Textual 操作测试，启动并停止了替身 Testing 子进程，并通过界面用真实 Showdown 跑完本地策略的两局 Benchmark 和 VGC-Bench 对手的四局换座 Benchmark。此轮在线 Testing 和 macOS 实机尚未运行。
+## 旧版控制台的验证记录
+
+历史 Windows 操作测试启动并停止了替身 Testing 子进程，也通过界面用真实 Showdown 跑完两局本地策略和四局 VGC-Bench 换座对战。
 
 新增对手选择已实际走过同一界面，从 Windows TUI 启动离线 Showdown Brain 原生双打推理和真实 Showdown，跑完两个新卡池的四局换座 Benchmark。RotomAI BC、AWR 和 EZPE 的命令路由通过本地依赖检查。 [新界面对照结果](benchmark_results/policy-lab/console-showdown-brain-v1.json)
 
