@@ -127,6 +127,136 @@ def _slot_fallback(selected, decision, tracker):
     return best[1] if best else None
 
 
+# ---------------------------------------------------------------------------
+# v2: situational options offered to the LLM even when search ranks them lower
+# ---------------------------------------------------------------------------
+LOW_HP = 0.15            # a foe at or below this HP fraction is a finish target
+ATTACK_DROP = -2         # physical attackers at or below this stage should consider resetting
+SITUATIONAL_MEAN = -0.15  # largest average rollout sacrifice allowed for a situational option
+SITUATIONAL_WORST = -0.35
+SPREAD = frozenset({"alladjacentfoes", "alladjacent"})
+
+
+def _key(action):
+    return repr(sorted((k, repr(v)) for k, v in action.items())) if isinstance(action, dict) else repr(action)
+
+
+def relative_stats(review, selected):
+    """Mean and worst rollout value of each reviewed action relative to the selected action."""
+    seen, actions = {}, {}
+    for menu, values in review or ():
+        if selected not in menu:
+            continue
+        base = values[menu.index(selected)]
+        for action, value in zip(menu, values):
+            key = _key(action)
+            actions[key] = action
+            seen.setdefault(key, []).append(value - base)
+    return {key: (actions[key], fmean(v), min(v)) for key, v in seen.items()}
+
+
+def _move_info(decision, slot_index, move_id):
+    info = decision.move_info[slot_index] if slot_index < len(decision.move_info or ()) else {}
+    return (info or {}).get(move_id) or {}
+
+
+def low_foes(decision):
+    """Opponent positions (1 or 2) with HP at or below LOW_HP, mapped to species and HP."""
+    out = {}
+    for j, foe in enumerate(decision.observation.get("opponents") or []):
+        if isinstance(foe, dict) and not foe.get("fainted") and 0 < foe.get("hp", 0) <= LOW_HP:
+            out[j + 1] = (foe.get("species"), foe.get("hp"))
+    return out
+
+
+def finishes(action, decision):
+    """Low-HP foe positions this action attacks (single target or spread)."""
+    targets = low_foes(decision)
+    hit = set()
+    for i, slot in enumerate(SLOTS):
+        part = action.get(slot) if isinstance(action, dict) else None
+        move = _move(part)
+        if not move:
+            continue
+        info = _move_info(decision, i, move)
+        if (info.get("base_power") or 0) <= 0:
+            continue
+        if info.get("target") in SPREAD:
+            hit.update(targets)
+        elif part.get("target") in targets:
+            hit.add(part["target"])
+    return hit
+
+
+def dropped_attackers(decision):
+    """Own slots whose Pokémon is at Attack <= ATTACK_DROP and has a physical move."""
+    out = []
+    active = decision.observation.get("active") or []
+    for i, mon in enumerate(active[:2]):
+        if not isinstance(mon, dict) or (mon.get("boosts") or {}).get("atk", 0) > ATTACK_DROP:
+            continue
+        infos = decision.move_info[i] if i < len(decision.move_info or ()) else {}
+        if any((v or {}).get("category") == "physical" for v in (infos or {}).values()):
+            out.append(i)
+    return out
+
+
+def resets(action, decision):
+    """Own slots where a stat-dropped physical attacker switches out in this action."""
+    return [i for i in dropped_attackers(decision)
+            if isinstance(action, dict) and (action.get(SLOTS[i]) or {}).get("type") == "switch"]
+
+
+def situational_options(review, selected, decision, tracker):
+    """Best reviewed alternatives that finish a low-HP foe or reset a dropped attacker.
+
+    Returns a list of (action, stats, reason). Only actions within the situational
+    rollout thresholds are offered, so the LLM can never be handed a clearly losing line.
+    """
+    stats = relative_stats(review, selected)
+    wanted = []
+    if low_foes(decision) and not finishes(selected, decision):
+        wanted.append(("finish", lambda a: bool(finishes(a, decision))))
+    dropped = dropped_attackers(decision)
+    if dropped and not resets(selected, decision):
+        wanted.append(("reset", lambda a: bool(resets(a, decision))))
+    out = []
+    for reason, test in wanted:
+        best = None
+        for action, mean, worst in stats.values():
+            if action == selected or action not in decision.actions or hard_issues(action, decision, tracker):
+                continue
+            if mean < SITUATIONAL_MEAN or worst < SITUATIONAL_WORST or not test(action):
+                continue
+            if best is None or mean > best[1]:
+                best = (action, mean, worst)
+        if best is not None:
+            out.append((best[0], {"mean_relative_to_default": round(best[1], 3),
+                                  "worst_relative_to_default": round(best[2], 3)}, reason))
+    return out
+
+
+def option_notes(action, decision):
+    """Plain-language facts about an option for the LLM."""
+    notes = []
+    foes = low_foes(decision)
+    for pos in sorted(finishes(action, decision)):
+        species, hp = foes[pos]
+        notes.append(f"attacks {species} at {hp:.0%} HP (likely knockout)")
+    for pos, (species, hp) in foes.items():
+        if pos not in finishes(action, decision):
+            notes.append(f"leaves {species} at {hp:.0%} HP untouched")
+    active = decision.observation.get("active") or []
+    for i in dropped_attackers(decision):
+        part = action.get(SLOTS[i]) if isinstance(action, dict) else None
+        stage = active[i]["boosts"]["atk"]
+        if part and part.get("type") == "switch":
+            notes.append(f"switches out {active[i]['species']} to reset Attack {stage}")
+        elif part and _move_info(decision, i, _move(part)).get("category") == "physical":
+            notes.append(f"{active[i]['species']} attacks physically at Attack {stage} (heavily reduced damage)")
+    return notes
+
+
 def repair(selected, decision, tracker, review):
     """Return (action, reason). reason is None when the selected action is kept."""
     issues = hard_issues(selected, decision, tracker)

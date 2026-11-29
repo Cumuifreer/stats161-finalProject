@@ -117,6 +117,7 @@ class Runtime:
         planner = self.candidate.battle
         searched = planner.counts["searched"]
         guarded = planner.counts["guard_replaced"]
+        situational = planner.counts["situational_chosen"]
         metadata = None
         if decision.phase == BATTLE:
             evidence = battle_evidence(raw, templates, seat, self.preview, self.selected, self.indexed)
@@ -137,6 +138,8 @@ class Runtime:
             source += "+" + "+".join(accepted)
         if planner.counts["guard_replaced"] > guarded:
             source += "+guard"
+        if planner.counts["situational_chosen"] > situational:
+            source += "+situational"
         counts = {"battle": dict(planner.counts), "preview": dict(self.candidate.preview.counts),
                   "draft": dict(self.candidate.draft.counts)}
         return {"action": decision.validate(action), "source": source, "api": records, "metadata": metadata,

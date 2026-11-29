@@ -84,9 +84,17 @@ def review_battle(service, planner, *, last_turn=5):
         viable = [(action, score) for action, score in zip(menu, scores, strict=True)
                   if score["mean_relative_to_default"] >= -.10 and score["worst_relative_to_default"] >= -.30
                   and not guards.hard_issues(action, decision, tracker)]
+        situational = {}
+        for action, score, reason in guards.situational_options(review, selected, decision, tracker):
+            if all(action != existing for existing, _ in viable):
+                viable.append((action, score))
+            situational[guards._key(action)] = reason
+        planner.counts["situational_offered"] += bool(situational)
         if len(viable) < 2:
             return selected
-        labels = {str(i): (action, score | {"warnings": guards.warnings(action, decision, tracker)})
+        labels = {str(i): (action, score | {"warnings": guards.warnings(action, decision, tracker),
+                                            "notes": guards.option_notes(action, decision),
+                                            "situational": situational.get(guards._key(action))})
                   for i, (action, score) in enumerate(viable)}
         state = {"observation": decision.observation, "moves": decision.move_info,
                  "own_turns_on_field": tracker.turns_on_field(decision),
@@ -96,7 +104,10 @@ def review_battle(service, planner, *, last_turn=5):
             "Choose among near-tied Showdown finalists. Prefer action 0 unless you see a concrete future-turn "
             "advantage: a safer reserve switch, maintaining speed control through the endgame, protecting a win "
             "condition, or punishing a likely Protect. Larger rollout margins are better. Respect the listed rules "
-            "and avoid options whose warnings apply. The next-turn plan must "
+            "and avoid options whose warnings apply. Options marked situational were added because they knock out "
+            "a low-HP foe (finish) or switch out a physical attacker whose Attack was dropped (reset); their notes "
+            "state the concrete effect. Choose one when that effect is worth its slightly lower rollout margin, for "
+            "example a foe left at low HP would otherwise act again. The next-turn plan must "
             'be possible given speed, HP and known remaining Pokémon. Return {"id":"0","plan":"one short reason"}.'
         )
         answer = select_deepseek(service, BATTLE, state, instruction, timeout)
@@ -104,6 +115,7 @@ def review_battle(service, planner, *, last_turn=5):
         recommended = decision.validate(labels[answer["id"]][0]) if valid else selected
         service.records[-1].update(accepted=valid, changed=recommended != selected)
         planner.counts["deepseek_chosen_change"] += recommended != selected
+        planner.counts["situational_chosen"] += valid and recommended != selected and guards._key(recommended) in situational
         return recommended
 
     def plan(decision, seat, evidence, ranked, coarse):

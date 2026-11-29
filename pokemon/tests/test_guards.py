@@ -79,3 +79,63 @@ def test_consecutive_protect_is_a_warning_not_a_block():
     second = turn(2, "incineroar", "landorustherian", ACTIONS)
     tracker.update(second)
     assert warnings(GUARD, second, tracker) and hard_issues(GUARD, second, tracker) == []
+
+
+# --- v2: situational options -------------------------------------------------
+from pokemon_agent.guards import option_notes, situational_options
+
+PHYS = {"base_power": 100, "category": "physical", "target": "normal"}
+INFO = ({"wildcharge": PHYS, "drainpunch": PHYS},
+        {"moonblast": {"base_power": 95, "category": "special", "target": "normal"}})
+
+
+def battle(atk=0, foe_hp=(1.0, 1.0), actions=()):
+    active = [{"species": "ironhands", "hp": 1.0, "boosts": {"atk": atk}},
+              {"species": "fluttermane", "hp": 1.0, "boosts": {}}]
+    opponents = [{"species": "gyarados", "hp": foe_hp[0]}, {"species": "kingambit", "hp": foe_hp[1]}]
+    return Decision(BATTLE, {"turn": 3, "active": active, "opponents": opponents}, tuple(actions), INFO)
+
+
+def pair(left, right):
+    return {"type": "doubles_turn", "slot_0": left, "slot_1": right}
+
+
+ON_KINGAMBIT = pair(move("wildcharge", 2), move("moonblast", 2))
+ON_GYARADOS = pair(move("wildcharge", 1), move("moonblast", 2))
+SWITCH_OUT = pair({"type": "switch", "species": "baxcalibur"}, move("moonblast", 2))
+ALL = (ON_KINGAMBIT, ON_GYARADOS, SWITCH_OUT)
+
+
+def ready(decision):
+    tracker = FieldTracker()
+    tracker.update(decision)
+    return tracker
+
+
+def test_finish_option_offered_for_low_hp_foe():
+    decision = battle(foe_hp=(0.11, 0.76), actions=ALL)
+    review = [(ALL, [0.50, 0.42, 0.10])]
+    options = situational_options(review, ON_KINGAMBIT, decision, ready(decision))
+    assert [(a, reason) for a, _, reason in options] == [(ON_GYARADOS, "finish")]
+    assert any("gyarados at 11% HP" in note for note in option_notes(ON_GYARADOS, decision))
+    assert any("untouched" in note for note in option_notes(ON_KINGAMBIT, decision))
+
+
+def test_finish_option_skipped_when_too_costly():
+    decision = battle(foe_hp=(0.11, 0.76), actions=ALL)
+    review = [(ALL, [0.50, 0.20, 0.10])]
+    assert situational_options(review, ON_KINGAMBIT, decision, ready(decision)) == []
+
+
+def test_reset_option_offered_for_dropped_attacker():
+    decision = battle(atk=-3, actions=ALL)
+    review = [(ALL, [0.50, 0.30, 0.40])]
+    options = situational_options(review, ON_KINGAMBIT, decision, ready(decision))
+    assert [(a, reason) for a, _, reason in options] == [(SWITCH_OUT, "reset")]
+    assert any("Attack -3" in note for note in option_notes(ON_KINGAMBIT, decision))
+
+
+def test_nothing_offered_in_normal_positions():
+    decision = battle(actions=ALL)
+    review = [(ALL, [0.50, 0.49, 0.48])]
+    assert situational_options(review, ON_KINGAMBIT, decision, ready(decision)) == []
