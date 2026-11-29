@@ -15,6 +15,7 @@
 /pokemon_agent/tactics.py text eol=crlf
 /package-lock.json text eol=crlf
 /data/historical_cards.json text eol=crlf
+/data/benchmark-pool-history.bin -text
 /checkpoints/public-planning-v1/lineup-belief.json text eol=crlf
 /checkpoints/public-planning-v1/value-v2.json text eol=crlf
 /checkpoints/public-planning-v1/reply/config.json text eol=crlf

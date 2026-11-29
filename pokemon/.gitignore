@@ -11,7 +11,7 @@ __pycache__/
 
 # Local research assets and run output
 /research_local/
-/checkpoints/policy-lab/
-/benchmark_results/policy-lab/
-/captures/console/
+/checkpoints/
+/benchmark_results/
+/captures/
 /release-assets/

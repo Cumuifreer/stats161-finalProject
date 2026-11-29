@@ -9,6 +9,7 @@ from pokemon_agent.draft_league import read
 from pokemon_agent.battle_league import load_model
 from pokemon_agent.game import BATTLE, Decision, ident, make_decision
 from pokemon_agent.joint import BattleHistory
+from pokemon_agent.release_assets import asset_root
 from pokemon_agent.research_policy.abra_opponent import AbraCourse, AbraEngine, fingerprints as abra_fingerprints
 from pokemon_agent.research_policy.champteams_opponent import ArenaEngine, ChampTeamsCourse, load_observer
 from pokemon_agent.research_policy import champions_lab_opponent
@@ -144,7 +145,8 @@ def test_entity_reply_prior_ignores_real_hidden_bench_and_random_seed():
     local = project.parents[1]
     source, runtime = local / "fixtures/pikapro-0.2.0-review", local / "runtime-pikapro-0.2.0"
     model = project / "checkpoints/policy-lab/pikapro-entity-league-entity-v1/update-360.pt"
-    if not which("node") or not model.is_file() or not runtime.is_dir() or not source.is_dir():
+    position_model = asset_root() / "checkpoints/public-planning-v1/value-v2.json"
+    if not which("node") or not model.is_file() or not position_model.is_file() or not runtime.is_dir() or not source.is_dir():
         pytest.skip("requires the locked native model and local Showdown")
     catalog = project / "data/historical_cards.json"
     cards = read(catalog)
@@ -153,7 +155,7 @@ def test_entity_reply_prior_ignores_real_hidden_bench_and_random_seed():
     policy = PublicEntityReplies(model, source, runtime, catalog, cards)
     predictions = []
     with Showdown(public_search=True) as hypothesized:
-        configure_worker(hypothesized, cards, project / "checkpoints/public-planning-v1/value-v2.json")
+        configure_worker(hypothesized, cards, position_model)
         for observed in same_public_start(cards):
             evidence = observed["search"]
             decision = make_decision(BATTLE, observed["raw"], observed["templates"], "p1")
@@ -198,11 +200,11 @@ def test_search_leaf_labels_keep_the_regular_score_and_ignore_the_real_hidden_be
     from pokemon_agent.planning_bench import configure_worker
     from pokemon_agent.research_policy.public_leaf_data import LeafWorker
 
-    if not which("node"):
-        pytest.skip("requires Showdown")
+    model = asset_root() / "checkpoints/public-planning-v1/value-v2.json"
+    if not which("node") or not model.is_file():
+        pytest.skip("requires Showdown and the installed champion assets")
     project = Path(__file__).resolve().parents[1]
     cards = read(project / "data/historical_cards.json")
-    model = project / "checkpoints/public-planning-v1/value-v2.json"
     own = ["gholdengo", "porygon2", "arcanine", "ironhands", "dragonite", "lucario"]
     foe = ["cresselia", "fluttermane", "amoonguss", "basculegion", "gyarados", "dondozo"]
     labeled = []

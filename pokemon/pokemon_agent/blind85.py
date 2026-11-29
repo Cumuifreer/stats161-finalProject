@@ -54,6 +54,13 @@ def input_files(checkout, preview_model, position_model, lead_model, action_mode
 
 def used_pools(cards, workspace=Path(".")):
     used = set()
+    history = workspace / "data" / "benchmark-pool-history.bin"
+    if history.is_file():
+        hashes = history.read_bytes()
+        width = sha256().digest_size
+        if len(hashes) % width:
+            raise ValueError(f"Truncated benchmark pool history: {history}")
+        used.update(hashes[offset:offset + width].hex() for offset in range(0, len(hashes), width))
     roots = [workspace / name for name in ("benchmark_results", "checkpoints", "data")]
     console = workspace / "captures" / "console"
     reports = chain.from_iterable(root.rglob("*.json") for root in roots)
