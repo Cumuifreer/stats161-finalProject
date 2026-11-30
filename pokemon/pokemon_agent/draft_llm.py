@@ -48,7 +48,7 @@ SPECIES_TYPES = {
     "urshifurapidstrike": ["fighting", "water"], "ursaluna": ["ground", "normal"], "whimsicott": ["grass", "fairy"],
     "wochien": ["dark", "grass"], "cottonee": ["grass", "fairy"], "urshifu": ["fighting", "dark"],
     "volcarona": ["bug", "fire"], "mimikyu": ["ghost", "fairy"], "grimmsnarl": ["dark", "fairy"],
-    "rotomwash": ["electric", "water"], "rotomheat": ["electric", "fire"], "kommoo": ["dragon", "fighting"],
+    "rotomwash": ["electric", "water"], "screamtail": ["fairy", "psychic"], "rotomheat": ["electric", "fire"], "kommoo": ["dragon", "fighting"],
 }
 ROLE_MOVES = {
     "fakeout": "Fake Out", "tailwind": "Tailwind", "trickroom": "Trick Room", "icywind": "speed control",

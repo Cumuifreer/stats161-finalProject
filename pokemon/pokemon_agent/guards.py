@@ -22,6 +22,8 @@ RULES_FOR_LLM = (
     "Protect-like moves used again right after a successful Protect succeed only 1/3 of the time.",
     "A foe at very low HP can be removed by almost any hit; leaving it alive gives it free actions.",
     "Physical attackers at Attack -2 or lower deal little damage; switching out resets stat drops.",
+    "Tailwind doubles our side's Speed for this turn and the next 3; Trick Room makes slower Pokemon move first "
+    "for 5 turns. The rollout scores look only one turn ahead, so they undervalue these setup moves.",
 )
 
 
@@ -222,6 +224,9 @@ def situational_options(review, selected, decision, tracker):
     dropped = dropped_attackers(decision)
     if dropped and not resets(selected, decision):
         wanted.append(("reset", lambda a: bool(resets(a, decision))))
+    speed = speed_move_wanted(decision) if speed_advice_enabled() else None
+    if speed and not sets_speed(selected, speed):
+        wanted.append(("speed", lambda a: sets_speed(a, speed)))
     out = []
     for reason, test in wanted:
         best = None
@@ -264,7 +269,7 @@ def option_notes(action, decision):
             if hp is not None and 0 < hp <= LOW_HP + .10:
                 notes.append(f"switches in {part['species']} at {hp:.0%} HP: it will likely be knocked out, "
                              "so only choose this as a deliberate sacrifice to bring another Pokemon in safely")
-    return notes + effect_notes(action, decision)
+    return notes + effect_notes(action, decision) + speed_notes(action, decision)
 
 
 # ---------------------------------------------------------------------------
@@ -527,6 +532,78 @@ def effect_notes(action, decision, priority_ok=True):
         if best[1] and best[0] >= 2 * max(value, .25):
             text += f"; {best[1]} would be {EFFECT_WORDS.get(best[0], f'x{best[0]:g}')}"
         notes.append(text)
+    return notes
+
+
+# ---------------------------------------------------------------------------
+# v11: speed control (Tailwind / Trick Room) as a situational option
+# ---------------------------------------------------------------------------
+SPEED_ENV = "POKEMON_SPEED_ADVICE"
+# Base Speed for the course card pool (Showdown dex values).
+BASE_SPEED = {
+    "amoonguss": 30, "archaludon": 85, "arcanine": 95, "basculegion": 78, "baxcalibur": 87, "chienpao": 135,
+    "chiyu": 100, "cresselia": 85, "dondozo": 35, "dragonite": 80, "farigiraf": 60, "fluttermane": 135,
+    "garchomp": 102, "gholdengo": 84, "greattusk": 87, "gyarados": 81, "hatterene": 29, "incineroar": 60,
+    "indeedeef": 85, "ironbundle": 136, "ironhands": 50, "irontreads": 106, "ironvaliant": 116, "kingambit": 50,
+    "klefki": 75, "landorustherian": 91, "lucario": 90, "milotic": 81, "pelipper": 65, "porygon2": 60,
+    "rillaboom": 85, "sableye": 50, "salamence": 100, "sneasler": 120, "sylveon": 60, "talonflame": 126,
+    "thundurus": 111, "tinglu": 45, "torkoal": 20, "tornadus": 111, "toxapex": 35, "tyranitar": 61,
+    "urshifurapidstrike": 97, "urshifu": 97, "ursaluna": 50, "whimsicott": 116, "wochien": 70, "screamtail": 111,
+    "grimmsnarl": 60, "volcarona": 100, "mimikyu": 96, "rotomwash": 86, "rotomheat": 86, "kommoo": 85,
+}
+SPEED_MARGIN = 1.1   # a foe counts as faster only if its base Speed is >10% higher
+
+
+def speed_advice_enabled():
+    return os.environ.get(SPEED_ENV, "").strip().lower() in ("on", "1", "true", "yes")
+
+
+def _speed(mon):
+    return BASE_SPEED.get((mon or {}).get("species") or "") if isinstance(mon, dict) else None
+
+
+def _conditions(values):
+    return {str(v).lower().replace(" ", "") for v in values or ()}
+
+
+def speed_move_wanted(decision):
+    """'tailwind' or 'trickroom' when setting it now would flip who moves first, else None."""
+    obs = decision.observation
+    ours = [(i, m) for i, m in enumerate((obs.get("active") or [])[:2]) if _speed(m)]
+    foes = [m for m in obs.get("opponents") or () if _speed(m)]
+    if not ours or not foes:
+        return None
+    moves = {i: set((decision.move_info[i] if i < len(decision.move_info or ()) else {}) or {}) for i, _ in ours}
+    if (any("tailwind" in m for m in moves.values()) and "tailwind" not in _conditions(obs.get("side_conditions"))
+            and "trickroom" not in _conditions(obs.get("fields"))):
+        flips = any(_speed(f) > SPEED_MARGIN * _speed(m) and 2 * _speed(m) > SPEED_MARGIN * _speed(f)
+                    for _, m in ours for f in foes)
+        if flips:
+            return "tailwind"
+    if any("trickroom" in m for m in moves.values()) and "trickroom" not in _conditions(obs.get("fields")):
+        mine = sum(_speed(m) for _, m in ours) / len(ours)
+        theirs = sum(_speed(f) for f in foes) / len(foes)
+        if theirs > 1.3 * mine:
+            return "trickroom"
+    return None
+
+
+def sets_speed(action, move):
+    return isinstance(action, dict) and any(_move(action.get(slot)) == move for slot in SLOTS)
+
+
+def speed_notes(action, decision):
+    notes = []
+    obs = decision.observation
+    ours = [m for m in (obs.get("active") or [])[:2] if _speed(m)]
+    foes = [m for m in obs.get("opponents") or () if _speed(m)]
+    if sets_speed(action, "tailwind"):
+        flipped = sorted({f"{m['species']} now outspeeds {f['species']}" for m in ours for f in foes
+                          if _speed(f) > SPEED_MARGIN * _speed(m) and 2 * _speed(m) > SPEED_MARGIN * _speed(f)})
+        notes.append("sets Tailwind (our Speed doubles this turn and the next 3)"
+                     + (": " + "; ".join(flipped) if flipped else ""))
+    if sets_speed(action, "trickroom"):
+        notes.append("sets Trick Room (slower Pokemon move first for 5 turns): our team is slower than theirs")
     return notes
 
 

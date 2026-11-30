@@ -107,9 +107,10 @@ def review_battle(service, planner, *, last_turn=5):
             "advantage: a safer reserve switch, maintaining speed control through the endgame, protecting a win "
             "condition, or punishing a likely Protect. Larger rollout margins are better. Respect the listed rules "
             "and avoid options whose warnings apply. Options marked situational were added because they knock out "
-            "a low-HP foe (finish) or switch out a physical attacker whose Attack was dropped (reset); their notes "
-            "state the concrete effect. Choose one when that effect is worth its slightly lower rollout margin, for "
-            "example a foe left at low HP would otherwise act again. Notes also give each attack's type "
+            "a low-HP foe (finish), switch out a physical attacker whose Attack was dropped (reset), or set Tailwind "
+            "or Trick Room when that flips who moves first (speed); their notes state the concrete effect. Choose one "
+            "when that effect is worth its slightly lower rollout margin, for example a foe left at low HP would "
+            "otherwise act again, or speed control lets our attackers move first for the next turns. Notes also give each attack's type "
             "effectiveness; do not switch to an option whose attack is resisted or has a much better-typed "
             "alternative unless you name the concrete reason. The next-turn plan must "
             'be possible given speed, HP and known remaining Pokémon. Return {"id":"0","plan":"one short reason"}.'

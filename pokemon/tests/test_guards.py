@@ -444,3 +444,45 @@ def test_draft_llm_is_stricter_on_early_picks():
     # Our first pick: 0.02 below the model pick is outside the early margin, so nothing is asked.
     advisor, service = advisor_with('{"id":"1"}', [0.60, 0.58, 0.40])
     assert advisor(draft_decision())["card_id"] == "ka" and not service.bodies
+
+
+# --- v11: speed control situational option -----------------------------------
+from pokemon_agent import guards
+from pokemon_agent.guards import sets_speed, speed_move_wanted, speed_notes
+
+TAILWIND_INFO = [{"moonblast": {"base_power": 95, "target": "normal", "category": "special"}},
+                 {"tailwind": {"base_power": 0, "target": "allyside", "category": "status"},
+                  "bleakwindstorm": {"base_power": 100, "target": "alladjacentfoes", "category": "special"}}]
+
+
+def speed_board(foes, side=(), fields=()):
+    return SimpleNamespace(observation={"active": [{"species": "sylveon"}, {"species": "tornadus"}],
+                                        "opponents": [{"species": f} for f in foes],
+                                        "side_conditions": list(side), "fields": list(fields)},
+                           move_info=TAILWIND_INFO)
+
+
+def test_tailwind_wanted_only_when_it_flips_speed():
+    assert speed_move_wanted(speed_board(["rillaboom", "archaludon"])) == "tailwind"
+    assert speed_move_wanted(speed_board(["rillaboom"], side=["tailwind"])) is None      # already up
+    assert speed_move_wanted(speed_board(["kingambit", "amoonguss"])) is None            # we are already faster
+    assert speed_move_wanted(speed_board(["rillaboom"], fields=["trickroom"])) is None   # Tailwind is backwards in TR
+    notes = speed_notes({"slot_1": {"type": "move", "move_id": "tailwind", "target": 0}},
+                        speed_board(["rillaboom", "archaludon"]))
+    assert notes and "sylveon now outspeeds archaludon" in notes[0]
+
+
+def test_speed_option_offered_only_with_switch(monkeypatch):
+    dec = speed_board(["rillaboom", "archaludon"])
+    attack = {"type": "doubles_turn", "slot_0": {"type": "move", "move_id": "moonblast", "target": 1},
+              "slot_1": {"type": "move", "move_id": "bleakwindstorm", "target": 0}}
+    tail = {"type": "doubles_turn", "slot_0": {"type": "move", "move_id": "moonblast", "target": 1},
+            "slot_1": {"type": "move", "move_id": "tailwind", "target": 0}}
+    dec.actions = [attack, tail]
+    review = [([attack, tail], [0.55, 0.50])]
+    tracker = guards.FieldTracker()
+    monkeypatch.delenv("POKEMON_SPEED_ADVICE", raising=False)
+    assert not guards.situational_options(review, attack, dec, tracker)
+    monkeypatch.setenv("POKEMON_SPEED_ADVICE", "on")
+    offered = guards.situational_options(review, attack, dec, tracker)
+    assert [(a, reason) for a, _, reason in offered] == [(tail, "speed")] and sets_speed(tail, "tailwind")

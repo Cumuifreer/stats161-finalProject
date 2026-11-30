@@ -34,7 +34,7 @@ from .release_live import BoundedWorker, FullTestingAgent, check_assets
 from .research_ai85.providers import FLASH, JEV, KEY_NAMES, credential_files, credentials
 from .sim import SEATS, Showdown, _draft, play_battle
 
-TOGGLES = ("POKEMON_MOVE_BUDGET", "POKEMON_WORLDS", "POKEMON_PREVIEW_LLM", "POKEMON_DRAFT_LLM")
+TOGGLES = ("POKEMON_MOVE_BUDGET", "POKEMON_WORLDS", "POKEMON_PREVIEW_LLM", "POKEMON_DRAFT_LLM", "POKEMON_SPEED_ADVICE")
 FALLBACKS = ("timeout_fallback", "worker_error_fallback", "clock_fallback")
 
 
