@@ -268,3 +268,54 @@ def test_fast_mode_uses_json_without_thinking():
     _, service = advise('{"id":"0"}', mode="fast")
     assert service.bodies[0]["thinking"]["type"] == "disabled"
     assert service.bodies[0]["response_format"] == {"type": "json_object"}
+
+
+# --- v5: type immunity ---------------------------------------------------
+from types import SimpleNamespace
+
+from pokemon_agent.guards import immune, immunity_issues
+
+SINGLE = {"base_power": 95, "priority": 0, "target": "normal"}
+
+
+def board(own, foes, info, fields=()):
+    return SimpleNamespace(observation={"active": own, "opponents": foes, "fields": list(fields)},
+                           move_info=info)
+
+
+def foe(species, types, hp=1.0, ability=""):
+    return {"species": species, "types": types, "hp": hp, "ability": ability}
+
+
+def test_ground_move_into_flying_is_blocked():
+    # Replay of a real game: High Horsepower aimed at Gyarados while Gholdengo was low.
+    dec = board([{"ability": "intimidate"}, {"ability": "quarkdrive"}],
+                [foe("gyarados", ["water", "flying"], 0.64), foe("gholdengo", ["steel", "ghost"], 0.41)],
+                [{"fakeout": {"base_power": 40, "priority": 3, "target": "normal"}}, {"highhorsepower": SINGLE}])
+    action = {"slot_0": {"type": "move", "move_id": "fakeout", "target": 1},
+              "slot_1": {"type": "move", "move_id": "highhorsepower", "target": 1}}
+    assert immunity_issues(action, dec)
+    action["slot_1"]["target"] = 2
+    assert not immunity_issues(action, dec)
+
+
+def test_partner_priority_finish_allows_retarget():
+    # Replay: Aqua Jet finishes a 6% Flutter Mane, Body Press then retargets.
+    dec = board([{}, {}], [foe("ironhands", ["fighting", "electric"]), foe("fluttermane", ["ghost", "fairy"], 0.06)],
+                [{"aquajet": {"base_power": 40, "priority": 1, "target": "normal"}}, {"bodypress": {"base_power": 80, "priority": 0, "target": "normal"}}])
+    action = {"slot_0": {"type": "move", "move_id": "aquajet", "target": 2},
+              "slot_1": {"type": "move", "move_id": "bodypress", "target": 2}}
+    assert not immunity_issues(action, dec)
+
+
+def test_abilities_spread_moves_and_unknown_moves():
+    assert immune("earthquake", {}, foe("x", ["steel"], ability="levitate"))
+    assert immune("flareblitz", {}, foe("x", ["grass"], ability="flashfire"))
+    assert not immune("fakeout", {"ability": "scrappy"}, foe("x", ["ghost"]))
+    assert immune("hypervoice", {}, foe("x", ["ghost"]))
+    assert not immune("hypervoice", {"ability": "pixilate"}, foe("x", ["ghost"]))
+    assert not immune("highhorsepower", {}, foe("x", ["flying"]), fields=["gravity"])
+    assert not immune("mysterymove", {}, foe("x", ["ghost"]))
+    dec = board([{}, {}], [foe("a", ["flying"]), foe("b", ["fire"])],
+                [{"earthquake": {"base_power": 100, "priority": 0, "target": "alladjacent"}}, {}])
+    assert not immunity_issues({"slot_0": {"type": "move", "move_id": "earthquake", "target": 0}}, dec)

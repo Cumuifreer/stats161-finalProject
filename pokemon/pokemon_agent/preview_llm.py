@@ -15,7 +15,7 @@ MODES = {"think", "fast"}
 MARGIN = 0.10          # candidates must score within this much of the simulator's pick
 MAX_CANDIDATES = 4
 EXTRA_SECONDS = 12.0   # time allowed past the reviewer deadline (live preview cap is 59 s)
-TIMEOUT = {"think": 20.0, "fast": 6.0}
+TIMEOUT = {"think": 25.0, "fast": 6.0}
 SPEED_CONTROL = {"tailwind", "trickroom", "icywind", "electroweb", "bleakwindstorm", "scaryface", "thunderwave"}
 
 INSTRUCTION = (

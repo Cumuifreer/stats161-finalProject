@@ -81,6 +81,7 @@ def hard_issues(action, decision, tracker):
         move = _move(action.get(slot)) if isinstance(action, dict) else None
         if move in FIRST_TURN_ONLY and turns[i] is not None and turns[i] > 1:
             issues.append(f"{slot}: {move} fails after the first turn on the field (on field {turns[i]} turns)")
+    issues.extend(immunity_issues(action, decision))
     return issues
 
 
@@ -303,6 +304,99 @@ def search_worlds(decision, default):
     if bank is not None and bank < WORLDS_MIN_BANK:
         return min(default, wanted)
     return wanted
+
+
+# ---------------------------------------------------------------------------
+# v5: type immunity (a single-target attack into a target it cannot affect)
+# ---------------------------------------------------------------------------
+MOVE_TYPE = {
+    "aquajet": "water", "bleakwindstorm": "flying", "bodypress": "fighting", "bulletpunch": "steel",
+    "closecombat": "fighting", "darkpulse": "dark", "dazzlinggleam": "fairy", "direclaw": "poison",
+    "dracometeor": "dragon", "drainpunch": "fighting", "earthquake": "ground", "eruption": "fire",
+    "extremespeed": "normal", "fakeout": "normal", "flareblitz": "fire", "flashcannon": "steel",
+    "foulplay": "dark", "freezedry": "ice", "gigadrain": "grass", "glaiverush": "dragon",
+    "grassyglide": "grass", "headlongrush": "ground", "heatwave": "fire", "highhorsepower": "ground",
+    "hurricane": "flying", "hydropump": "water", "hypervoice": "normal", "icebeam": "ice",
+    "iceshard": "ice", "iciclecrash": "ice", "iciclespear": "ice", "icywind": "ice",
+    "ironhead": "steel", "knockoff": "dark", "kowtowcleave": "dark", "liquidation": "water",
+    "makeitrain": "steel", "moonblast": "fairy", "mysticalfire": "fire", "overheat": "fire",
+    "poisonjab": "poison", "pollenpuff": "bug", "psychic": "psychic", "rockslide": "rock",
+    "sacredsword": "fighting", "scald": "water", "scaleshot": "dragon", "shadowball": "ghost",
+    "sludgebomb": "poison", "snarl": "dark", "spiritbreak": "fairy", "suckerpunch": "dark",
+    "surgingstrikes": "water", "thunderbolt": "electric", "triattack": "normal", "uturn": "bug",
+    "waterfall": "water", "wavecrash": "water", "wildcharge": "electric", "woodhammer": "grass",
+    "thunderclap": "electric", "voltswitch": "electric", "flamethrower": "fire",
+    "earthpower": "ground", "stoneedge": "rock", "crunch": "dark", "playrough": "fairy", "outrage": "dragon",
+    "drainingkiss": "fairy", "energyball": "grass", "airslash": "flying", "bravebird": "flying",
+}
+TYPE_IMMUNE = {"normal": {"ghost"}, "electric": {"ground"}, "fighting": {"ghost"}, "poison": {"steel"},
+               "ground": {"flying"}, "psychic": {"dark"}, "ghost": {"normal"}, "dragon": {"fairy"}}
+ABILITY_IMMUNE = {"levitate": "ground", "flashfire": "fire", "waterabsorb": "water", "stormdrain": "water",
+                  "dryskin": "water", "voltabsorb": "electric", "lightningrod": "electric", "motordrive": "electric",
+                  "sapsipper": "grass", "eartheater": "ground", "wellbakedbody": "fire"}
+NORMAL_CONVERSION = {"pixilate": "fairy", "aerilate": "flying", "refrigerate": "ice", "galvanize": "electric",
+                     "normalize": "normal"}
+GHOST_PIERCING = {"scrappy", "mindseye"}
+
+
+def move_type(move, attacker):
+    """Effective move type, or None when unknown or type-changing in ways we do not model."""
+    mtype = MOVE_TYPE.get(move)
+    ability = (attacker or {}).get("ability") or ""
+    if mtype == "normal" and ability in NORMAL_CONVERSION:
+        return NORMAL_CONVERSION[ability]
+    return mtype
+
+
+def immune(move, attacker, foe, fields=()):
+    """True when this move certainly cannot affect the foe by type or a known ability."""
+    mtype = move_type(move, attacker)
+    if not mtype or not isinstance(foe, dict):
+        return False
+    types = {str(t).lower() for t in foe.get("types") or ()}
+    if ABILITY_IMMUNE.get(foe.get("ability") or "") == mtype:
+        return True
+    blocked = TYPE_IMMUNE.get(mtype, set()) & types
+    if mtype in ("normal", "fighting") and (attacker or {}).get("ability") in GHOST_PIERCING:
+        blocked -= {"ghost"}
+    if mtype == "ground" and "gravity" in {str(f).lower() for f in fields or ()}:
+        blocked -= {"flying"}
+    return bool(blocked)
+
+
+def _partner_finishes_first(action, decision, slot_index, target):
+    """The other slot uses a priority attack on a low-HP target, so ours may retarget after the KO."""
+    other = SLOTS[1 - slot_index]
+    part = action.get(other) if isinstance(action, dict) else None
+    move = _move(part)
+    if not move or part.get("target") != target:
+        return False
+    info = _move_info(decision, 1 - slot_index, move)
+    foes = decision.observation.get("opponents") or []
+    foe = foes[target - 1] if target - 1 < len(foes) else None
+    return (info.get("priority") or 0) > 0 and (info.get("base_power") or 0) > 0 and \
+        isinstance(foe, dict) and foe.get("hp", 1) <= 0.25
+
+
+def immunity_issues(action, decision):
+    issues = []
+    active = decision.observation.get("active") or []
+    foes = decision.observation.get("opponents") or []
+    fields = decision.observation.get("fields") or ()
+    for i, slot in enumerate(SLOTS):
+        part = action.get(slot) if isinstance(action, dict) else None
+        move = _move(part)
+        if not move:
+            continue
+        info = _move_info(decision, i, move)
+        target = part.get("target")
+        if (info.get("base_power") or 0) <= 0 or info.get("target") in SPREAD or target not in (1, 2):
+            continue
+        foe = foes[target - 1] if target - 1 < len(foes) else None
+        attacker = active[i] if i < len(active) else None
+        if immune(move, attacker, foe, fields) and not _partner_finishes_first(action, decision, i, target):
+            issues.append(f"{slot}: {move} cannot affect {foe.get('species')} (type/ability immunity)")
+    return issues
 
 
 def repair(selected, decision, tracker, review):
