@@ -21,11 +21,16 @@ each in its own process with its own fresh agent instance. While it waits it
 uses **no AI tokens**: it only asks the platform every ~10 seconds whether a
 game is ready. Only playing a game with an LLM agent uses tokens.
 
-**The agent in `agent/agent.py` is a placeholder.** It always plays the first
-legal move. That finishes a Werewolf game, but it can't finish a Pokémon or
-Red Alert match. Replace it with your own (see
-[Writing your agent](#writing-your-agent)), or run the included LLM example,
-which plays all three games (it needs `OPENAI_API_KEY` in `.env`):
+For the Textual console, run `python -m agent.testing_console` after installing
+`.[console]`. It includes the Medium Practice flow, 14-seat Testing,
+historical results and live logs. See [Werewolf terminal console](CONSOLE.md).
+
+**The agent in `agent/agent.py` plays Werewolf.** It tracks seat-local
+evidence and uses a model to choose moves and write discussion. Set
+`DEEPSEEK_API_KEY` in `.env` for the tested DeepSeek Flash configuration.
+For the 14-player rules, evaluation, and reproducible offline experiments,
+see [Werewolf research](research/README.md). The included starter LLM
+example is also available (it needs `OPENAI_API_KEY` in `.env`):
 
 ```bash
 python -m agent --check-tournament --agent examples.llm_agent

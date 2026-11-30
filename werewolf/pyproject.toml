@@ -13,7 +13,11 @@ dependencies = [
                            # and its scripts' exact import names.
 ]
 
+[project.scripts]
+werewolf-console = "agent.testing_console:main"
+
 [project.optional-dependencies]
+console = ["textual>=8.2,<9"]
 dev = [
     "pytest>=8.0",
 ]
@@ -23,4 +27,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["altruagent*", "agent*"]
+include = ["altruagent*", "agent*", "examples*"]
+
+[tool.setuptools.package-data]
+agent = ["*.md"]
+examples = ["*.md"]

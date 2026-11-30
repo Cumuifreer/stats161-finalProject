@@ -9,6 +9,18 @@ from collections import Counter
 from agent.agent import LOG_DIR
 
 
+def is_abstain(row):
+    label = row.get("action_label")
+    if label:
+        return label.strip().casefold() == "abstain"
+    # Older logs only stored the action id. Active and dead seats cover the roster.
+    game = row.get("game_state") or {}
+    size = (row.get("notes") or {}).get("starting_players")
+    if not size and isinstance(game.get("alive"), list) and isinstance(game.get("dead"), list):
+        size = len(game["alive"]) + len(game["dead"])
+    return bool(size) and str(row["choice"]) == str(size)
+
+
 def main():
     total = Counter()
     for f in sorted(LOG_DIR.glob("*.jsonl")):
@@ -18,7 +30,7 @@ def main():
         role = final.get("my_role")
         votes = [r for r in rows if r["kind"] == "action" and r["sub_phase"] == "day_vote"]
         on_wolf = sum(1 for r in votes if str(r["choice"]).isdigit() and dead.get(int(r["choice"])) == "wolf")
-        abstain = sum(1 for r in votes if r["choice"] == "7")
+        abstain = sum(is_abstain(r) for r in votes)
         print(f"{f.stem}: role={role} votes={len(votes)} hit_wolf={on_wolf} abstain={abstain} "
               f"wolves_dead={sum(1 for v in dead.values() if v == 'wolf')}")
         total.update(role=0, **{f"games_{role}": 1}, votes=len(votes), hit_wolf=on_wolf, abstain=abstain)

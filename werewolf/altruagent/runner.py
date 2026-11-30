@@ -119,7 +119,7 @@ from typing import Any, Callable, NamedTuple, Protocol, Union
 from .errors import AltruAgentError, is_transient_error
 from .mcp_game import MCPGameSession
 from .mcp_transport import MCPToolError
-from .models import DecisionContext, GameState, LegalAction, Match
+from .models import DecisionContext, GameState, LegalAction, Match, Message
 
 # The sleep between reads against a server without wait_for_update.
 DEFAULT_WAIT_SECONDS = 5.0
@@ -807,6 +807,9 @@ def run_game(
     result_hook = _resolve_result_hook(choose_action)
     long_poll_supported = True
     config_fetched = False
+    recover_discussion = context.game_type == "werewolf" and getattr(choose_action, "recover_discussion", False)
+    discussion_day, discussion_cursor = None, -1
+    terminated_discussion = None
     retry = _TransientRetry(sleep=sleep, now=now, log=log)
 
     def read(call: Callable[[], Any], *, settles: bool = True) -> Any:
@@ -871,6 +874,10 @@ def run_game(
             decision = _validate_message_decision(
                 _invoke_message_decision(message_decision_fn, state, context)
             )
+            window = ((state.raw.get("game_state") or {}).get("day"), state.state_version)
+            if recover_discussion and decision is TERMINATE_MESSAGING and window == terminated_discussion:
+                state = wait(state, _last_message_seq(state))
+                continue
             try:
                 if decision is TERMINATE_MESSAGING:
                     result = game.send_message(message_type="terminate")
@@ -907,6 +914,8 @@ def run_game(
                     continue
                 raise
             retry.succeeded()
+            if decision is TERMINATE_MESSAGING and result.get("accepted") is True:
+                terminated_discussion = window
             # send_message's own result already carries the post-call phase.
             # Terminating is idempotent server-side, so a contestant that
             # already terminated this round (or the default auto-terminate)
@@ -932,6 +941,27 @@ def run_game(
                     LegalAction.from_dict(a) for a in legal.get("actions") or []
                 ]
                 state.state_version = int(legal.get("state_version", state.state_version))
+
+            public = (state.raw.get("game_state") or {}) if recover_discussion else {}
+            day = public.get("day")
+            if day is not None and public.get("phase") == "day_vote" and day != discussion_day:
+                discussion_day = day
+                try:
+                    history = game.get_messages(since=discussion_cursor).get("messages") or []
+                except AltruAgentError:
+                    log("[werewolf] Discussion history unavailable. Using the observed chat.")
+                else:
+                    visible = {m.index: m for m in state.new_messages}
+                    for row in history:
+                        if not isinstance(row, dict) or type(row.get("seq")) is not int:
+                            continue
+                        discussion_cursor = max(discussion_cursor, row["seq"])
+                        if row.get("type") != "chat":
+                            continue
+                        message = Message.from_dict(row)
+                        if not message.recipients or context.seat_position in message.recipients or message.sender == context.seat_position:
+                            visible[message.index] = message
+                    state.new_messages = [visible[seq] for seq in sorted(visible)]
 
             decision = _validate_decision(
                 _invoke_decision(decision_fn, state, context), state.legal_actions

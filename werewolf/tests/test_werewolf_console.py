@@ -1,0 +1,248 @@
+import asyncio
+import json
+import os
+from uuid import UUID
+
+import httpx
+import pytest
+
+from agent import console_worker
+from agent.console_events import EventLog, ObservedGame, flash_usage
+from altruagent import DecisionContext, GameState
+from altruagent.mcp_transport import MCPToolError
+from altruagent.models import OfficialAssignment
+from altruagent.runner import run_game
+
+MATCH_ID = str(UUID(int=4))
+OTHER_ID = str(UUID(int=5))
+
+
+def assignment(seat, *, match=MATCH_ID, count=7, context="testing", tournament_id=None, game="werewolf"):
+    return OfficialAssignment(match, seat, game_type=game, seat_count=count, context=context,
+                              tournament_id=tournament_id)
+
+
+def test_practice_scope_requires_exact_non_tournament_werewolf_and_one_seat():
+    own = assignment("own")
+    other = assignment("other", match=OTHER_ID)
+    formal = assignment("formal", count=14, context="tournament", tournament_id="event")
+    legacy = assignment("legacy-formal", count=14, context=None, tournament_id="event")
+    testing = assignment("test", match=OTHER_ID, count=14)
+    rows = [own, other, formal, legacy, testing, assignment("pokemon", game="pokemon_vgc_doubles_draft"),
+            assignment("unknown", context=None), assignment("ambiguous", context="tournament"),
+            assignment("unknown-size", match=str(UUID(int=6)), count=None)]
+    assert console_worker.scoped_assignments(rows, "practice", MATCH_ID) == [own]
+    assert console_worker.scoped_assignments(rows + [assignment("second")], "practice", MATCH_ID) == []
+    assert console_worker.scoped_assignments(rows, "testing", OTHER_ID) == [testing]
+    assert console_worker.scoped_assignments(rows, "tournament") == [formal, legacy]
+
+
+@pytest.mark.parametrize("args", [
+    ["tournament"],
+    ["tournament", "--check"],
+    ["tournament", "--confirm-tournament", "--match-id", MATCH_ID],
+    ["practice", "--match-id", MATCH_ID],
+    ["practice", "--medium"],
+    ["testing", "--match-id", "incorrect"],
+])
+def test_entry_rejects_incomplete_credentials_to_play_without_network(args, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("No platform client should be constructed")
+    monkeypatch.setattr(console_worker, "ConsoleAssignments", forbidden)
+    with pytest.raises(SystemExit) as exc:
+        console_worker.main(args)
+    assert exc.value.code == 2
+
+
+def test_usage_uses_distinct_cache_rates_and_keeps_unknown_usage_unknown():
+    usage = flash_usage({"usage": {
+        "prompt_tokens": 1_000_000, "completion_tokens": 1_000_000, "prompt_cache_hit_tokens": 500_000,
+    }})
+    assert usage["input_miss"] == 500_000
+    assert usage["usd_low"] == pytest.approx(0.6765)
+    assert usage["usd_high"] == pytest.approx(1.353)
+    assert flash_usage({"usage": {"prompt_tokens": 100}}) == {}
+    assert flash_usage({"usage": {"prompt_tokens": 100, "completion_tokens": 5}})["input_hit"] is None
+
+
+def test_redaction_applies_to_disk_and_console(tmp_path, monkeypatch, capsys):
+    token = "private-test-credential"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", token)
+    path = tmp_path / "seat.jsonl"
+    EventLog(path, mode="practice").emit("chat", message=f"\x1b[31m{token} Bearer pretend-session-xyz")
+    disk = path.read_text()
+    screen = capsys.readouterr().out
+    assert "redacted" in disk and "redacted" in screen
+    for leaked in (token, "pretend-session-xyz", "\x1b[31m"):
+        assert leaked not in disk and leaked not in screen
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o077 == 0
+
+
+def fake_state(role, size, phase, version, *, sub_phase="day_vote", terminal=False):
+    target = 6 if size == 7 else 7
+    action = {"day_vote": "Vote", "night_wolf": "Kill", "night_seer": "Investigate"}[sub_phase]
+    actions = [{"action_id": i, "label": f"{action} Player{i}"} for i in (target, 2)]
+    if sub_phase == "day_vote":
+        actions.append({"action_id": size, "label": "Abstain"})
+    obs = f"Your role: {role.upper()}"
+    if role == "wolf":
+        obs += "\nYour fellow wolves: Player1" + (", Player3" if size == 14 else "")
+    if role == "seer":
+        obs += f"\nYour investigations: Player5 is wolf" + (f", Player{target} is villager" if terminal else "")
+    raw = {
+        "session_id": "session", "status": "completed" if terminal else "in_progress",
+        "game_type": "werewolf", "phase": phase, "state_version": version, "your_position": 0,
+        "observation": obs, "is_terminal": terminal, "is_current_actor": phase == "moving",
+        "messaging_seconds_left": 9 if phase == "messaging" else None,
+        "players": [{"position": s, "name": f"Player{s}"} for s in range(size)],
+        "game_state": {"day": 2, "phase": sub_phase, "alive": [f"Player{s}" for s in range(size)],
+                       "winner": ("wolf" if role == "wolf" else "villager") if terminal else None,
+                       "vote_history": [{"day": 2, "votes": {"Player0": f"Player{target}"},
+                                         "eliminated": f"Player{target}"}] if terminal else []},
+        "legal_actions": {"actions": actions if phase == "moving" else []},
+        "new_messages": [{"seq": 1, "sender": 1, "recipients": [], "content": "What is your vote?"}]
+        if phase == "messaging" else [],
+    }
+    return GameState.from_mcp_state(raw)
+
+
+@pytest.mark.parametrize("size", [7, 14])
+@pytest.mark.parametrize("role", ["villager", "seer", "wolf"])
+def test_scripted_mcp_records_model_chat_actions_recovers_a_stale_vote_and_gets_result(
+    size, role, tmp_path, monkeypatch
+):
+    night_phase = {"seer": "night_seer", "wolf": "night_wolf"}.get(role)
+    target = 6 if size == 7 else 7
+    sent = []
+    payloads = []
+    result_state = fake_state(role, size, "finished", 8, terminal=True)
+
+    class Game:
+        reads = iter([fake_state(role, size, "messaging", 3),
+                      fake_state(role, size, "moving", 4),
+                      fake_state(role, size, "moving", 5)])
+
+        dropped = False
+
+        def get_state(self):
+            if not self.dropped:
+                self.dropped = True
+                raise MCPToolError("connection lost", status_code=503,
+                                   error_code="RUNTIME_TEMPORARILY_UNAVAILABLE")
+            return next(self.reads)
+
+        def send_message(self, **kwargs):
+            sent.append(kwargs)
+            return {"accepted": True, "phase": "moving"}
+
+        def get_messages(self, *, since):
+            return {"messages": [
+                {"seq": 2, "sender": 3, "recipients": [], "type": "chat", "content": "Late public chat"},
+                {"seq": 3, "sender": 3, "recipients": [2], "type": "chat", "content": "Other seat only"},
+            ]}
+
+        def play_action(self, **kwargs):
+            assert kwargs["action_id"] == str(target)
+            step = kwargs["state_version"]
+            if step == 4:
+                raise MCPToolError("state changed", status_code=None, error_code="STALE_STATE")
+            if step == 5 and night_phase:
+                return {"accepted": True, "state": fake_state(role, size, "moving", 6, sub_phase=night_phase).raw}
+            return {"accepted": True, "state": result_state.raw}
+
+        def get_result(self):
+            return {"is_terminal": True, "status": "completed", "your_return": 1, "termination_reason": "completed"}
+
+    def answer(request):
+        schema_prompt = json.loads(request.content)
+        prompt = json.loads(schema_prompt["messages"][1]["content"])
+        payloads.append(prompt)
+        output = ({"decision": "send", "recipient": None, "message": f"I will vote Player{target}."}
+                  if prompt["decision"] == "message" else {"action_id": str(target), "reasoning_summary": "Table record"})
+        body = {"model": "deepseek-flash", "choices": [{"message": {"content": json.dumps(output)}}],
+                "usage": {"prompt_tokens": 100, "prompt_cache_hit_tokens": 50, "completion_tokens": 15}}
+        return httpx.Response(200, json=body)
+
+    path = tmp_path / "seat.jsonl"
+    events = EventLog(path, mode="practice", match=MATCH_ID, seat=0, seat_id="seat0")
+    monkeypatch.setattr(console_worker, "SEAT_LOG", events)
+    provider = console_worker.RecordedFlash("test-api-key", "deepseek-flash", transport=httpx.MockTransport(answer))
+    context = DecisionContext("session", None, "werewolf", "agent", 0)
+    observed = ObservedGame(Game(), context, events)
+    state = run_game(observed, context, console_worker.RecordedAgent(provider), sleep=lambda _: None)
+    observed.finish(state)
+
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    calls = [row for row in rows if row["kind"] == "model"]
+    assert len(calls) == (4 if night_phase else 3)
+    assert {row["operation"] for row in calls} == {"message", "choose_action"}
+    assert all(row["usd_high"] > 0 for row in calls)
+    exchanges = [row for row in rows if row["kind"] == "model_exchange"]
+    assert len(exchanges) == len(calls)
+    assert json.loads(exchanges[0]["response_text"])["decision"] == "send"
+    assert exchanges[0]["request"]["model"] == "deepseek-flash" and exchanges[0]["state_version"] == 3
+    assert "test-api-key" not in path.read_text() and "Authorization" not in path.read_text()
+    assert all(row["source"] == "model" for row in rows if row["kind"] == "decision")
+    assert isinstance(sent[0]["content"], str)
+    assert any("Late public chat" in str(p.get("recent_messages")) for p in payloads)
+    assert "Other seat only" not in path.read_text()
+    assert {"STALE_STATE", "RUNTIME_TEMPORARILY_UNAVAILABLE"} <= {
+        row.get("code") for row in rows if row["kind"] == "sdk_error"
+    }
+    actions = [row for row in rows if row["kind"] == "action"]
+    assert len(actions) == (2 if night_phase else 1) and all(a["accepted"] for a in actions)
+    result = next(row for row in rows if row["kind"] == "result")
+    assert result["role"] == role and result["course_points"] == (2 if role == "wolf" else 1)
+    assert any(row["kind"] == "ballot" for row in rows)
+    if role == "seer":
+        assert any(row["kind"] == "check" and row["target"] == target for row in rows)
+
+
+def test_textual_requires_second_confirmation_and_benchmark_only_reads(tmp_path):
+    pytest.importorskip("textual")
+    from textual.widgets import Button, DataTable, Input, TabbedContent
+    from agent.testing_console import WerewolfConsole
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "werewolf-mini-replay.json").write_text(json.dumps({"summary": {
+        "full": {"seer": {"n": 3, "wins": 2, "points": 2 / 3}},
+    }}))
+    launches = []
+
+    async def exercise():
+        app = WerewolfConsole(project=tmp_path)
+        app.begin = lambda *a, **kw: launches.append((a, kw))
+        async with app.run_test(size=(105, 31)) as pilot:
+            tabs = app.query_one(TabbedContent)
+            assert tabs.active == "practice-tab" and not launches
+            await pilot.click("#--content-tab-benchmark-tab")
+            await pilot.pause()
+            assert app.query_one("#benchmark-table", DataTable).row_count == 1
+            await pilot.click("#benchmark-refresh")
+            assert not launches
+            await pilot.click("#--content-tab-tournament-tab")
+            await pilot.pause()
+            await pilot.click("#tournament-start")
+            assert app.screen.query_one("#confirm-start", Button).disabled
+            await pilot.press("escape")
+            assert not launches
+            await pilot.click("#tournament-start")
+            app.screen.query_one("#confirm-word", Input).value = "TOURNAMENT"
+            await pilot.pause()
+            await pilot.click("#confirm-start")
+            assert launches[-1] == (("tournament",), {"match_id": None})
+            await pilot.click("#--content-tab-practice-tab")
+            app.query_one("#practice-match", Input).value = MATCH_ID
+            await pilot.pause()
+            await pilot.click("#practice-start")
+            app.screen.query_one("#confirm-word", Input).value = "STRONG"
+            await pilot.pause()
+            assert app.screen.query_one("#confirm-start", Button).disabled
+            app.screen.query_one("#confirm-word", Input).value = "MEDIUM"
+            await pilot.pause()
+            await pilot.click("#confirm-start")
+            assert launches[-1] == (("practice",), {"match_id": MATCH_ID})
+
+    asyncio.run(exercise())

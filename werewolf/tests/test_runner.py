@@ -1749,3 +1749,55 @@ def test_a_message_that_cant_be_sent_as_json_fails_at_once_as_the_agents_error()
 
     assert exc_info.value.__cause__ is unsendable and "can't be sent" in str(exc_info.value)
     assert len(game.send_message_calls) == 1 and clock.sleeps == [] and lines == []
+
+
+def test_werewolf_vote_can_recover_late_visible_chat_after_window_closes():
+    class ChatGame(FakeMCPGameSession):
+        def get_messages(self, *, since):
+            assert since == -1
+            return {"messages": [
+                {"seq": 3, "sender": 1, "recipients": [2], "type": "chat", "content": "private"},
+                {"seq": 4, "sender": 1, "recipients": [], "type": "chat", "content": "I will vote Player7"},
+                {"seq": 5, "sender": 1, "recipients": [], "type": "terminate"},
+            ]}
+
+    class Werewolf:
+        recover_discussion = True
+
+        def choose_action(self, state, context):
+            assert [m.content for m in state.new_messages] == ["I will vote Player7"]
+            return 7
+
+    game = ChatGame().queue_state(make_mcp_state(
+        game_type="werewolf", game_state={"day": 1, "phase": "day_vote"}, legal_actions=int_actions(7, 14)
+    ), terminal_state()).queue_play_action(play_action_result()).queue_result(result_dict())
+    context = DecisionContext(SESSION_ID, None, "werewolf", "agent-1", 0)
+    run_game(game, context, Werewolf())
+    assert game.play_action_calls[0]["action_id"] == "7"
+
+
+def test_werewolf_discussion_ends_once_even_if_late_chat_wakes_the_wait():
+    class Agent:
+        recover_discussion = True
+
+        def choose_action(self, state, context):
+            return 0
+
+        def choose_message(self, state, context):
+            return TERMINATE_MESSAGING
+
+    initial = {"game_type": "werewolf", "game_state": {"day": 1}, "state_version": 10}
+    next_day = {"game_type": "werewolf", "game_state": {"day": 2}, "state_version": 17}
+    late = {"seq": 3, "sender": 2, "recipients": [], "type": "chat", "content": "Late chat"}
+    game = (
+        FakeMCPGameSession()
+        .queue_state(messaging_state(**initial), messaging_state(**initial, new_messages=[late]),
+                     messaging_state(**next_day), terminal_state())
+        .queue_send_message({"accepted": True, "phase": "messaging"},
+                            {"accepted": True, "phase": "moving"})
+        .queue_result(result_dict())
+    )
+    context = DecisionContext(SESSION_ID, None, "werewolf", "agent-1", 0)
+    assert run_game(game, context, Agent(), sleep=no_sleep).is_terminal
+    assert len(game.send_message_calls) == 2
+    assert len(game.wait_calls) == 2

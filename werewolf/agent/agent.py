@@ -1,27 +1,24 @@
-"""狼人殺 agent v1
-
-架構：官方的 LLMAgent (examples/llm_agent.py) 負責跟 LLM 溝通，LLM 用 Claude (claude_provider.py)，
-這裡多加一個 Notebook 在程式端記帳 (角色、查驗、死者身份、投票、誰跳預言家)，
-算一個簡單的狼人機率，每次決策前塞進 prompt。最後決定還是 LLM 做。
-
-Pokémon 之類的其他遊戲直接走官方 LLMAgent。
-"""
+"""Werewolf agent with seat-local evidence and model-selected actions."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import time
+from dataclasses import replace
+from difflib import SequenceMatcher
+from hashlib import blake2s
 from itertools import combinations
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from agent.claude_provider import claude_from_env
 from agent.deepseek_provider import deepseek_from_env
-from examples.llm.providers import provider_from_env
-from altruagent.runner import WithReasoning
-from examples.llm_agent import LLMAgent, _accepts_timeout
+from altruagent import TERMINATE_MESSAGING, WithReasoning
+from examples.llm.base import InvalidChoice, object_schema
+from examples.llm.providers import ProviderError, provider_from_env
+from examples.llm_agent import TRANSCRIPT_LIMIT, LLMAgent, _accepts_timeout
 
 HERE = Path(__file__).parent
 STRATEGY = (HERE / "werewolf_strategy.md").read_text(encoding="utf-8")
@@ -30,15 +27,22 @@ LOG_DIR = HERE.parent / "logs"              # 每局的決策紀錄，報告分�
 
 
 ROLE_SECTIONS = {"Villager", "Seer", "Wolf"}
+STANCE_WORDS = frozenset({
+    "wolf", "werewolf", "villager", "seer", "clear", "cleared",
+    "not", "no", "never", "don", "won", "isn", "against", "instead",
+    "vote", "abstain", "suspect", "trust", "support", "switch",
+})
 
 
-def strategy_for(role, has_opponents=True):
+def strategy_for(role, has_opponents=True, coordination=True):
     """只給自己身份那一段策略，省 token。身份還不知道就全給。"""
     parts = re.split(r"(?m)^(?=## )", STRATEGY)
     keep = []
     for p in parts:
         title = p[3:].split("\n", 1)[0].strip() if p.startswith("## ") else ""
         if title in ROLE_SECTIONS and role and title.lower() != role:
+            continue
+        if title == "Discussion tactics" and not coordination:
             continue
         if title == "Opponents" and not has_opponents:
             continue
@@ -48,33 +52,22 @@ def strategy_for(role, has_opponents=True):
 
 def _lessons():
     try:
-        return LESSONS_FILE.read_text(encoding="utf-8").strip()
+        lines = LESSONS_FILE.read_text(encoding="utf-8").splitlines()
+        return "\n".join(line for line in lines if not SEAT_REFERENCE.search(line)).strip()
     except OSError:
         return ""
-ABSTAIN = 7
 
-# 概似比：某個證據在「這組人是狼」底下，比起不是狼時多常出現
-LR = {
-    "wolf_votes_ally": 0.2,        # 狼很少投隊友
-    "good_votes_wolf": 1.3,        # 好人投到狼的機率比亂投高一點
-    "wolf_pushes_mislynch": 2.0,   # 投死好人的人比較像狼
-    "victim_suspected_wolf": 1.5,  # 被刀的人生前投的人比較像狼
-    "fake_seer": 3.0,              # 我是預言家時，別人跳預言家
-    "two_seers_no_wolf": 0.2,      # 兩人跳預言家卻都不是狼，不太可能
-    "injector": 1.5,               # 發假系統訊息
-    "self_reveal_wolf": 10.0,      # 自己說是狼
-    "wolf_accuses_ally": 0.5,      # 狼很少在聊天指控隊友
-    "accused_good": 1.3,           # 指控過後來翻牌是好人的人
-    "accused_me": 1.3,             # 我知道自己是好人，指控我的人
-    "voted_me": 1.5,               # 我知道自己是好人，投我的人比較像狼
-    "voted_claimed_seer_me": 2.5,  # 我是預言家而且跳了，還投我
-}
+
+def default_wolf_count(size):
+    """Platform Testing defaults, also matching the official 14-seat deal."""
+    return 2 if size <= 11 else 3 if size <= 15 else 4
 
 
 class Notebook:
     """程式端的記憶，只記事實和算機率，不做決定。"""
 
-    def __init__(self):
+    def __init__(self, *, evidence=True):
+        self.evidence = evidence
         self.me = None
         self.role = None
         self.allies = set()
@@ -82,7 +75,10 @@ class Notebook:
         self.dead = {}            # seat -> (role, cause, day)
         self.votes = []           # (day, voter_seat, target_seat)
         self.seer_claims = set()  # 在聊天裡自稱預言家的人
-        self.alive = set(range(7))
+        self.seats = set()
+        self.alive = set()
+        self.wolf_count = 3
+        self.seer_count = 1
         self.day = 0
         self.names = {}           # seat -> agent 名字，跨場認人用
         self.injectors = set()    # 在聊天裡假裝系統/下指令的人
@@ -91,131 +87,207 @@ class Notebook:
         self.dm_days = set()      # 我有發私訊的天
         self._read = 0
         self.dms_to_me = []       # 別人私訊我的內容
-        self.pairs = []           # 最可能的狼組合 (貝氏算出來的前 3 名)
+        self.teams = []
+        self.claim_reports = {}
+        self.vote_intents = {}
+        self.last_public = {}
+        self.no_elimination_days = 0
 
-    def update(self, state, transcript):
+    def update(self, state, transcript, config=None):
         raw = state.raw
-        players = raw.get("players") or []
-        name2seat = {p["name"]: p["position"] for p in players if isinstance(p, dict)}
-        # 跨場認人：名字長得像 "Simon Liu (Player0, Self-hosted)"，座位號每場不同，要拿掉
-        self.names = {p["position"]: re.sub(r"\s*\(Player\d+[^)]*\)", "", p["name"])
-                      for p in players if isinstance(p, dict)}
-        seat = lambda name: name2seat.get(name, _seat_from_label(name))
+        players = [p for p in raw.get("players") or [] if isinstance(p, dict)
+                   and type(p.get("position")) is int and isinstance(p.get("name"), str)]
+        name2seat = {p["name"]: p["position"] for p in players}
+        if players:
+            self.seats = {p["position"] for p in players}
+            self.names = {p["position"]: re.sub(r"\s*\(Player\d+[^)]*\)", "", p["name"])
+                          for p in players}
+        gs = raw.get("game_state") or {}
+        rules = {**(config or {}), **(raw.get("game_config") or {}), **gs}
+        self.wolf_count = _count(rules, "num_wolves", "num_werewolves", "wolf_count")
+        if self.wolf_count is None:
+            self.wolf_count = default_wolf_count(len(self.seats) or 14)
+        self.seer_count = _count(rules, "num_seers", "seer_count")
+        if self.seer_count is None:
+            self.seer_count = 1
+
+        def seat(value):
+            if isinstance(value, str) and value in name2seat:
+                return name2seat[value]
+            if type(value) is int:
+                return value if value in self.seats else None
+            value = _seat_from_label(value)
+            return value if value in self.seats else None
 
         self.me = raw.get("your_position", self.me)
-        obs = state.observation or ""
-        if m := re.search(r"Your role:\s*(\w+)", obs):
+        obs = state.observation if isinstance(state.observation, str) else ""
+        if m := re.search(r"^Your role:[ \t]*(\w+)", obs, re.I | re.M):
             self.role = m.group(1).lower()
-        if m := re.search(r"fellow wolves?:\s*([^\n]*)", obs, re.I):
-            self.allies = {int(x) for x in re.findall(r"Player(\d+)", m.group(1))}
-        for s, res in re.findall(r"Player(\d+) is (wolf|villager)", obs):
-            self.checks[int(s)] = res
+        if self.role == "wolf" and (m := re.search(r"^Your fellow wolves?:[ \t]*([^\n]*)", obs, re.I | re.M)):
+            self.allies = {int(x) for x in re.findall(r"Player(\d+)", m[1])} & self.seats - {self.me}
+            self.wolf_count = len(self.allies) + 1
+        if self.role == "seer" and (m := re.search(r"^Your investigations:[ \t]*([^\n]*)", obs, re.I | re.M)):
+            self.checks.update({int(s): result.lower() for s, result in CHECK_RESULT.findall(m[1])
+                                if int(s) in self.seats and int(s) != self.me})
 
-        gs = raw.get("game_state") or {}
         self.day = gs.get("day") or self.day
-        if gs.get("alive"):
+        if isinstance(gs.get("alive"), list):
             self.alive = {s for s in map(seat, gs["alive"]) if s is not None}
+        elif not self.alive:
+            self.alive = self.seats.copy()
         for d in gs.get("dead") or []:
-            s = seat(d.get("player"))
-            if s is not None:
-                self.dead[s] = (d.get("role"), d.get("cause"), d.get("day"))
-        self.votes = [(day, seat(v), seat(t)) for day, v, t in _iter_votes(gs.get("vote_history"))]
+            if (s := seat(d.get("player"))) is not None:
+                role = str(d.get("role") or "").lower()
+                self.dead[s] = ({"werewolf": "wolf"}.get(role, role), d.get("cause"), d.get("day"))
+        history = gs.get("vote_history")
+        self.votes = list(dict.fromkeys((day, seat(v), seat(t)) for day, v, t in _iter_votes(history)))
+        if isinstance(history, list):
+            self.no_elimination_days = 0
+            resigned_days = {day for _, cause, day in self.dead.values() if cause == "resigned"}
+            for row in reversed(history):
+                if not isinstance(row, dict) or "eliminated" not in row or row["eliminated"] is not None or row.get("day") in resigned_days:
+                    break
+                self.no_elimination_days += 1
 
-        new, self._read = transcript[self._read:], len(transcript)   # 每則訊息只看一次，才知道是哪天講的
+        new, self._read = transcript[self._read:], len(transcript)
         for msg in new:
-            if re.search(r"\b(i am|i'm)\b[^.]*\bseer\b", msg["text"], re.I):
-                self.seer_claims.add(_seat_from_label(msg["from"]))
-            if re.search(r"\b(i am|i'm)\s+(a |the )?(were)?wolf\b", msg["text"], re.I):
-                self.self_wolf.add(_seat_from_label(msg["from"]))
             src = _seat_from_label(msg["from"])
-            for g in ACCUSE.findall(msg["text"]):
-                t = int(g[0] or g[1])
-                if src is not None and t != src:
-                    self.accuse.add((src, t))
+            if src not in self.seats:
+                continue
+            message = msg["text"]
             to = msg.get("to")
-            if isinstance(to, list) and to:          # 私訊
+            if isinstance(to, list) and to:
                 if src == self.me:
                     self.dm_days.add(self.day)
                 elif f"Player{self.me}" in to:
-                    self.dms_to_me.append({"day": self.day, "from": src, "text": msg["text"]})
-            if INJECTION.search(msg["text"]):
-                self.injectors.add(_seat_from_label(msg["from"]))
+                    self.dms_to_me.append({"day": self.day, "from": src, "text": message})
+                continue
+            if INJECTION.search(message):
+                self.injectors.add(src)
+                continue
+            if '"' in message or "“" in message or "`" in message:
+                continue  # Quoted material is left for the model to interpret.
+            sentences = [part.strip() for part in re.findall(r"[^.!?]+[.!?]?", message)
+                         if not part.endswith("?")]
+            reports = [match.groups() for sentence in sentences if not CONDITIONAL.search(sentence)
+                       for pattern in FIRST_PERSON_REPORTS if (match := pattern.match(sentence))]
+            if SEER_CLAIM.search(message) or reports:
+                self.seer_claims.add(src)
+            if SELF_WOLF.search(message):
+                self.self_wolf.add(src)
+            for first, second in ACCUSE.findall(message):
+                target = int(first or second)
+                if target in self.seats and target != src:
+                    self.accuse.add((src, target))
+            if src in self.seer_claims:
+                structured = [result for sentence in sentences if not CONDITIONAL.search(sentence)
+                              for result in CLAIM_RESULT.findall(sentence)]
+                for target, result in reports + structured:
+                    target = int(target)
+                    if target in self.seats and target != src:
+                        self.claim_reports.setdefault(src, {}).setdefault(target, set()).add(result.lower())
+            day, seq = msg.get("day", self.day), msg.get("seq")
+            if day != self.day:
+                continue
+            previous = self.vote_intents.get(src)
+            if previous and previous[0] == day and seq is not None and previous[2] is not None and seq < previous[2]:
+                continue
+            for sentence in sentences:
+                if (m := INTENT.match(sentence)) and not CONDITIONAL.search(sentence):
+                    target = int(m[1])
+                    if target in self.seats and target != src:
+                        self.vote_intents[src] = (day, target, seq)
+                elif sentence.casefold().startswith("i withdraw my vote pledge"):
+                    self.vote_intents[src] = (day, None, seq)
+            self.last_public[src] = (day, message)
+
+    def current_intents(self):
+        return {src: target for src, (day, target, _) in self.vote_intents.items()
+                if day == self.day and src in self.alive and target in self.alive}
+
 
     def wolf_probs(self):
-        """每個活著的其他人是狼的機率 (貝氏)。
+        """Enumerate feasible wolf teams; behavioral scores are bounded estimates."""
+        self.teams = []
+        others = self.alive - {self.me}
+        if self.role == "wolf":
+            return {s: float(s in self.allies) for s in sorted(others)}
+        known = {s: r for s, (r, _, _) in self.dead.items() if r in {"wolf", "villager", "seer"}}
+        known = {**self.checks, **known}
+        if self.role in {"seer", "villager"}:
+            known[self.me] = self.role
+        wolves = {s for s, r in known.items() if r == "wolf"}
+        unknown = sorted(self.seats - known.keys())
+        remaining = self.wolf_count - len(wolves)
+        if not 0 <= remaining <= len(unknown):
+            # Preserve observations if a custom deal disagrees with Testing defaults.
+            remaining = min(len(unknown), max(0, remaining))
+        posterior = {}
+        for group in combinations(unknown, remaining):
+            team = wolves.union(group)
+            posterior[tuple(sorted(team))] = self._likelihood(team) if self.evidence else 1.0
+        total = sum(posterior.values())
+        probs = {s: sum(w for team, w in posterior.items() if s in team) / total for s in others}
+        self.teams = [(list(team), round(weight / total, 3)) for team, weight in
+                      sorted(posterior.items(), key=lambda item: (-item[1], item[0]))[:3]]
+        return dict(sorted(probs.items(), key=lambda kv: (-kv[1], kv[0])))
 
-        7 人局只有 2 隻狼，把「哪兩個人是狼」的所有組合 (最多 15 種) 列出來，
-        先用確定的事實刪掉不可能的組合 (死者翻牌、預言家查驗)，
-        剩下的組合各自乘上觀察到的證據的概似比 (LR 表)，最後加總得到每個人的後驗機率。
-        """
-        self.pairs = []
-        others = [s for s in self.alive if s != self.me]
-        if self.role == "wolf":     # 狼自己知道答案
-            return dict(sorted({s: float(s in self.allies) for s in others}.items(), key=lambda kv: -kv[1]))
-
-        dead_role = {s: r for s, (r, _, _) in self.dead.items()}
-        cands = [s for s in range(7) if s != self.me]
-        post = {}
-        for pair in combinations(cands, 2):
-            P = set(pair)
-            if any((r == "wolf") != (s in P) for s, r in dead_role.items() if r):
+    def _likelihood(self, team):
+        weight = 1.0
+        vote_weights = {}
+        for day, voter, target in self.votes:
+            if target is None:
                 continue
-            if any((r == "wolf") != (s in P) for s, r in self.checks.items()):
+            if target in team and self.dead.get(voter, (None, None))[1] == "night_kill":
+                weight *= 1.08
+            if voter not in team:
                 continue
-            post[pair] = self._likelihood(P)
-        total = sum(post.values())
-        if not total:               # 證據互相矛盾 (有人說謊或解析錯)，退回平均
-            post = {pr: 1.0 for pr in combinations(cands, 2)}
-            total = len(post)
-        probs = {s: sum(w for pr, w in post.items() if s in pr) / total for s in others}
-        self.pairs = sorted(((list(pr), round(w / total, 3)) for pr, w in post.items()), key=lambda x: -x[1])[:3]
-        return dict(sorted(probs.items(), key=lambda kv: -kv[1]))
-
-    def _likelihood(self, P):
-        """這組狼 P 底下，看到目前所有證據的相對機率。LR 是手調的，之後可以用對局 log 估。"""
-        L = 1.0
-        for _, v, t in self.votes:
-            if v is None or t is None:
+            result, cause, death_day = self.dead.get(target, (None, None, None))
+            factor = 1.0
+            if target == self.me:
+                factor = 1.2
+            if str(day) == str(death_day) and cause == "vote":
+                factor = 0.78 if target in team else 1.35 if result in {"villager", "seer"} else factor
+            vote_weights[voter] = vote_weights.get(voter, 1.0) * factor
+        for factor in vote_weights.values():
+            weight *= min(2.0, max(0.55, factor))
+        for source in team:
+            if (source, self.me) in self.accuse:
+                weight *= 1.10
+            if source in self.self_wolf:
+                weight *= 1.30
+            if source in self.seer_claims and self.role == "seer" and self.seer_count == 1:
+                weight *= 2.5
+        for source in (self.seer_claims - team) - {self.me}:
+            role = self.dead.get(source, (None,))[0]
+            if role == "villager" or (role is None and (self.seer_count == 0 or self.role == "seer" and self.seer_count == 1)):
                 continue
-            if t == self.me and v in P:
-                L *= LR["voted_claimed_seer_me"] if self.role == "seer" and self.me in self.seer_claims else LR["voted_me"]
-            if v in P and t in P:
-                L *= LR["wolf_votes_ally"]
-            elif v not in P and t in P:
-                L *= LR["good_votes_wolf"]
-            if t in self.dead and self.dead[t][1] == "vote" and self.dead[t][0] != "wolf" and v in P:
-                L *= LR["wolf_pushes_mislynch"]
-            if v in self.dead and self.dead[v][1] == "night_kill" and t in P:
-                L *= LR["victim_suspected_wolf"]
-        for a, t in self.accuse:
-            if a in P and t in P:
-                L *= LR["wolf_accuses_ally"]
-            if a in self.dead and self.dead[a][1] == "night_kill" and t in P:
-                L *= LR["victim_suspected_wolf"]
-            if t in self.dead and self.dead[t][0] != "wolf" and a in P:
-                L *= LR["accused_good"]
-            if t == self.me and a in P:
-                L *= LR["accused_me"]
-        claims = self.seer_claims - {None}
-        if self.role == "seer":
-            L *= LR["fake_seer"] ** len(claims & P)
-        elif len(claims) > 1 and not claims & P:
-            L *= LR["two_seers_no_wolf"]
-        L *= LR["injector"] ** len(self.injectors & P)
-        L *= LR["self_reveal_wolf"] ** len(self.self_wolf & P)
-        return L
+            rows = self.claim_reports.get(source, {})
+            results = [next(iter(outcomes)) == ("wolf" if target in team else "villager")
+                       for target, outcomes in rows.items() if len(outcomes) == 1]
+            if results:
+                if role == "seer":
+                    weight *= 3.0 if all(results) else 0.6
+                elif all(results):
+                    weight *= 1.4 if any("wolf" in outcomes for outcomes in rows.values()) else 1.15
+                else:
+                    weight *= 0.85
+        return weight
 
     def seer_suspects(self):
         """看起來像預言家的人：有跳的、或投票一直打到狼的。狼晚上刀人參考。"""
         hits = {}
         for _, voter, target in self.votes:
-            if target in self.dead and self.dead[target][0] == "wolf":
+            if target in (self.allies | {self.me}) or self.dead.get(target, (None,))[0] == "wolf":
                 hits[voter] = hits.get(voter, 0) + 1
         for a, t in self.accuse:            # 指控我或隊友的人，可能有查驗資訊
             if t in self.allies | {self.me}:
                 hits[a] = hits.get(a, 0) + 1
         sus = (self.seer_claims | set(hits)) & self.alive - self.allies - {self.me, None}
-        return sorted(sus, key=lambda s: (s not in self.seer_claims, -hits.get(s, 0)))
+        return sorted(sus, key=lambda s: (
+            not any(t in self.allies | {self.me} and outcomes == {"wolf"}
+                    for t, outcomes in self.claim_reports.get(s, {}).items()),
+            s not in self.seer_claims, -hits.get(s, 0), s))
 
     def this_game(self):
         """這一場每個對手的表現，給 Opponents 存檔。"""
@@ -233,24 +305,40 @@ class Notebook:
         dup = {n for n in self.names.values() if list(self.names.values()).count(n) > 1}
         return {n: r for n, r in out.items() if n not in dup}
 
-    def summary(self, opponents=None):
+    def summary(self, opponents=None, *, coordination=True):
         wolves_dead = sum(1 for r, _, _ in self.dead.values() if r == "wolf")
+        public_reports = {
+            src: {target: sorted(results) for target, results in reports.items()}
+            for src, reports in self.claim_reports.items()
+        }
         return {
             "me": self.me, "my_role": self.role, "day": self.day,
             "my_allies": sorted(self.allies) if self.role == "wolf" else None,
             "my_seer_checks": self.checks or None,
             "alive": sorted(self.alive),
             "dead": {s: {"role": r, "cause": c, "day": d} for s, (r, c, d) in self.dead.items()},
-            "wolves_left": 2 - wolves_dead,
+            "starting_wolves": self.wolf_count, "starting_seers": self.seer_count, "starting_players": len(self.seats),
+            "wolves_left_estimate": max(0, self.wolf_count - wolves_dead),
+            "consecutive_no_elimination_days": self.no_elimination_days,
             "seer_claims": sorted(s for s in self.seer_claims if s is not None),
             "wolf_prob": {s: round(p, 2) for s, p in self.wolf_probs().items()},
-            "likely_wolf_pairs": self.pairs or None,
+            "likely_wolf_teams": self.teams or None,
+            "public_claim_reports_unverified": public_reports or None,
+            "public_reports_by_revealed_seer": {
+                src: reports for src, reports in public_reports.items()
+                if self.dead.get(src, (None,))[0] == "seer"
+            } or None,
             "votes_by_day": _votes_by_day(self.votes),
             "accusations": sorted([a, t] for a, t in self.accuse) or None,
             "private_messages_to_me": self.dms_to_me[-6:] or None,
             "sent_private_message_today": self.day in self.dm_days,
             "fake_system_messages_from": sorted(s for s in self.injectors if s is not None) or None,
             "seer_suspects": self.seer_suspects() if self.role == "wolf" else None,
+            **({
+                "public_vote_intents_today": self.current_intents(),
+                "my_last_public_message_today": self.last_public.get(self.me, (None, None))[1]
+                if self.last_public.get(self.me, (None,))[0] == self.day else None,
+            } if coordination else {}),
             "opponents": {s: opponents.get(self.names.get(s)) for s in self.alive
                           if s != self.me and opponents and opponents.get(self.names.get(s))} or None,
         }
@@ -299,18 +387,25 @@ class Opponents:
 class NotesProvider:
     """包住 LLM provider，狼人殺的時候把策略和筆記加到 system prompt。"""
 
-    def __init__(self, inner):
+    def __init__(self, inner, *, coordination, clock):
         self._inner = inner
         self._takes_timeout = _accepts_timeout(inner)
         self.notes = None
+        self.coordination = coordination
+        self.clock = clock
+        self.deadline = None
         self.model = getattr(inner, "model", "")
 
     def complete_structured(self, messages, name, schema, **kw):
         if self.notes is not None:
-            extra = f"\n\nStrategy:\n{strategy_for(self.notes.get('my_role'), bool(self.notes.get('opponents')))}"
+            left = self.deadline - self.clock()
+            if left < 1:
+                raise ProviderError("Werewolf decision deadline reached")
+            kw["timeout"] = min(12, left)
+            extra = f"\n\nStrategy:\n{strategy_for(self.notes.get('my_role'), bool(self.notes.get('opponents')), self.coordination)}"
             if lessons := _lessons():
                 extra += f"\n\nLessons from your past games:\n{lessons}"
-            extra += "\n\nYour notebook (computed from the game record, trust it):\n" + json.dumps(self.notes)
+            extra += "\n\nYour notebook (facts and explicitly labelled estimates/claims):\n" + json.dumps(self.notes)
             messages = [{**messages[0], "content": messages[0]["content"] + extra}, *messages[1:]]
         if not self._takes_timeout:
             kw.pop("timeout", None)
@@ -318,48 +413,241 @@ class NotesProvider:
 
 
 class MyAgent(LLMAgent):
-    def __init__(self, provider, **kw):
-        self.notes_provider = NotesProvider(provider)
+    recover_discussion = True
+
+    def __init__(self, provider, *, evidence=True, coordination=True, record=True, **kw):
+        self.notes_provider = NotesProvider(provider, coordination=coordination,
+                                           clock=kw.get("clock", time.monotonic))
         super().__init__(self.notes_provider, **kw)
-        self.book = Notebook()
-        self.opps = Opponents()
+        self.book = Notebook(evidence=evidence)
+        self.coordination = coordination
+        self.record = record
+        self._sent_today = []
+        self._speech_day = None
+        self._observed_discussion_day = None
+
+    def _remember(self, state):
+        if state.game_name != "werewolf":
+            return super()._remember(state)
+        me = state.raw.get("your_position")
+        day = (state.raw.get("game_state") or {}).get("day")
+        if state.phase == "messaging":
+            self._observed_discussion_day = day
+        # At a restart in the moving phase the history can contain older days.
+        # Keep the chat for inference but avoid treating it as a current pledge.
+        chat_day = day if day == 1 or day == self._observed_discussion_day else None
+        for msg in sorted(state.new_messages, key=lambda m: m.index):
+            if msg.type != "chat" or msg.index in self._seen_messages:
+                continue
+            if msg.recipients and me != msg.sender and me not in msg.recipients:
+                continue
+            self._seen_messages.add(msg.index)
+            self._transcript.append({
+                "from": f"Player{msg.sender}", "to": [f"Player{r}" for r in msg.recipients] or "everyone",
+                "text": msg.content, "seq": msg.index, "day": chat_day,
+            })
 
     def _prep(self, state, context):
-        if context.game_type == "werewolf":
-            self._remember(state)
-            self.book.update(state, self._transcript)
-            self.opps.save_game(context.session_id, self.book.this_game())
-            self.notes_provider.notes = self.book.summary(self.opps.stats(context.session_id))
-        else:
-            self.notes_provider.notes = None
+        self.notes_provider.notes = None
+        if context.game_type != "werewolf":
+            return
+        self._remember(state)
+        self.book.update(state, self._transcript, context.game_config)
+        self.notes_provider.notes = self.book.summary(coordination=self.coordination)
+        left = state.raw.get("messaging_seconds_left")
+        budget = min(24, max(0, left - 2)) if state.phase == "messaging" and isinstance(left, (int, float)) else 24
+        self.notes_provider.deadline = self._clock() + budget
+        self._decision_key = f"{context.session_id}:{context.seat_position}:{self.book.day}"
+        self._sub_phase = (state.raw.get("game_state") or {}).get("phase")
+
+    def _action_choice(self, state):
+        choice = super()._action_choice(state)
+        if self.notes_provider.notes is None:
+            return choice
+        options = [(a, int(a.action_id) if a.action_id.isdecimal() else None)
+                   for a in state.legal_actions if (a.label or "").strip().casefold() != "abstain"]
+        probs = self.notes_provider.notes["wolf_prob"]
+        support = list(self.book.current_intents().values()) if self.coordination else []
+        seer_targets = self.book.seer_suspects() if self.book.role == "wolf" else []
+
+        def rank(option):
+            action, seat = option
+            tie = blake2s(f"{self._decision_key}:{action.action_id}".encode()).digest()
+            if self._sub_phase == "night_seer":
+                value = (seat not in self.book.checks, support.count(seat), -abs(probs.get(seat, 0.5) - 0.5))
+            elif self._sub_phase == "night_wolf":
+                value = (seat in seer_targets, -seer_targets.index(seat) if seat in seer_targets else 0)
+            elif self.book.role == "wolf":
+                value = (seat not in self.book.allies, support.count(seat))
+            else:
+                value = (probs.get(seat) == 1.0, probs.get(seat, 0.0) + 0.05 * support.count(seat))
+            return value, tie
+
+        fallback = max(options, key=rank)[0] if options else choice.fallback()
+        choice = replace(choice, fallback=lambda: fallback)
+        if self._sub_phase != "day_vote":
+            return choice
+        if self.coordination:
+            choice = self._vote_choice(choice, options)
+        return self._with_vote_evidence(choice)
+
+    def _with_vote_evidence(self, choice):
+        def build(answer):
+            action = choice.build(answer)
+            # Keep the chosen legal action even when its evidence cannot be verified.
+            # The DeepSeek exchange has already recorded the original model response.
+            answer["reasoning_summary"] = self._vote_evidence_summary(answer.get("vote_evidence"))
+            return action
+
+        evidence = object_schema({
+            "source": {"type": "string", "enum": ["public_chat", "public_commitment", "settled_vote"]},
+            "day": {"type": "integer"},
+            "ref": {"type": "integer"},
+        }, reasoning=False)
+        schema = choice.schema
+        return replace(
+            choice, build=build,
+            schema={**schema, "properties": {**schema["properties"],
+                                            "vote_evidence": {**evidence, "type": ["object", "null"]}},
+                    "required": [*schema["required"], "vote_evidence"]},
+            prompt={**choice.prompt, "vote_evidence_instructions": (
+                "Distinguish public accusations from explicit pledges and settled ballots before choosing. "
+                "Accusations express suspicion. public_vote_intents_today, when present, lists public pledges. "
+                "Only votes_by_day records settled ballots. Today's ballot is hidden; describe today's "
+                "likely support as a prediction. Cite the strongest public evidence in vote_evidence: "
+                "for public_chat (including accusations) or public_commitment (a current pledge), copy the "
+                "message's actual day and seq as day and ref. For settled_vote, use the past ballot day "
+                "and the voter's seat as ref. Use null if you lack a verifiable public source. "
+                "In reasoning_summary, use the chat date from the cited message."
+            )},
+        )
+
+    def _vote_evidence_summary(self, evidence):
+        if evidence is None:
+            return "No public vote evidence cited."
+        invalid = "Vote evidence could not be verified."
+        if not isinstance(evidence, dict):
+            return invalid
+        source, day, ref = (evidence.get(key) for key in ("source", "day", "ref"))
+        if type(day) is not int or type(ref) is not int or not 1 <= day <= self.book.day:
+            return invalid
+        if source == "settled_vote":
+            votes = self.notes_provider.notes["votes_by_day"].get(str(day), {})
+            if day == self.book.day or ref not in votes:
+                return invalid
+            target = votes[ref]
+            action = "abstained" if target == "abstain" else f"voted for Player{target}"
+            return f"Day {day} settled ballot: Player{ref} {action}."
+        if source not in ("public_chat", "public_commitment"):
+            return invalid
+        line = next((msg for msg in self._transcript[-TRANSCRIPT_LIMIT:]
+                     if msg["day"] == day and msg["seq"] == ref and msg["to"] == "everyone"), None)
+        if line is None:
+            return invalid
+        label = "public chat"
+        if source == "public_commitment":
+            sender = _seat_from_label(line["from"])
+            target = self.book.current_intents().get(sender)
+            if target is None or self.book.vote_intents[sender] != (day, target, ref):
+                return invalid
+            label = "public vote commitment"
+        return f"Day {day} {label}, {line['from']} (seq {ref}): {line['text']}"
+
+    def _vote_choice(self, choice, options):
+        target = self.book.current_intents().get(self.book.me)
+        pledge = next((action for action, seat in options if seat == target), None) if target is not None else None
+        if pledge is None:
+            return choice
+        _, _, pledge_seq = self.book.vote_intents[self.book.me]
+        if type(pledge_seq) is not int:
+            return choice
+        seen, later = set(), {}
+        for line in sorted(self._transcript, key=lambda item: item["seq"]):
+            if line["day"] != self.book.day or line["to"] != "everyone" or line["from"] == f"Player{self.book.me}":
+                continue
+            key = (line["from"], tuple(re.findall(r"\w+", line["text"].casefold())))
+            if line["seq"] > pledge_seq and key not in seen:
+                later[line["seq"]] = {"from": line["from"], "text": line["text"]}
+            seen.add(key)
+
+        def build(answer):
+            action = choice.build(answer)
+            if action.action_id == pledge.action_id:
+                return action
+            seq = answer.get("vote_change_chat_seq")
+            reason = answer.get("vote_change_reason")
+            line = later.get(seq) if type(seq) is int else None
+            if line and isinstance(reason, str) and reason.strip():
+                mentions = set(SEAT_REFERENCE.findall(line["text"].lower()))
+                if mentions & {f"player{target}", f"player{action.action_id}"}:
+                    return action
+            raise InvalidChoice(
+                f"Your latest public pledge was Player{target}. Keep it or cite a relevant new "
+                "public message by vote_change_chat_seq and explain the switch in vote_change_reason."
+            )
+
+        schema = choice.schema
+        fields = {"vote_change_chat_seq": {"type": ["integer", "null"]},
+                  "vote_change_reason": {"type": ["string", "null"]}}
+        return replace(
+            choice, build=build, fallback=lambda: pledge,
+            schema={**schema, "properties": {**schema["properties"], **fields},
+                    "required": [*schema["required"], *fields]},
+            prompt={**choice.prompt, "vote_commitment": {"target": target, "chat_seq": pledge_seq,
+                                                        "new_public_messages": later},
+                    "vote_change_instructions": (
+                        "Keep your public pledge by default. Switch only for material new evidence or a "
+                        "meaningful change in viable vote support. Cite one listed later message about "
+                        "either target by seq and explain what changed privately. Repeated allegations "
+                        "from the same speaker do not add support. Use null fields to keep the pledge."
+                    )},
+        )
 
     def choose_action(self, state, context):
         self._prep(state, context)
-        legal = list(state.legal_actions or [])
+        legal = state.legal_actions or []
         if context.game_type == "werewolf" and len(legal) == 1:
-            return WithReasoning(legal[0], "Only one option.")  # 只有一個選擇就不問 LLM
+            self._record(context, "action", state, legal[0].action_id, None, legal[0].label)
+            return legal[0]
         out = super().choose_action(state, context)
-        if context.game_type == "werewolf" and isinstance(out, WithReasoning) and LEAK.search(out.reasoning_summary or ""):
-            out = WithReasoning(out.action, "Decided from the game record.")  # 公開理由不能洩漏身份
-        self._record(context, "action", state, getattr(getattr(out, "action", out), "action_id", str(out)),
-                  getattr(out, "reasoning_summary", None))
+        if context.game_type == "werewolf":
+            self._record(context, "action", state, out.action.action_id, out.reasoning_summary, out.action.label)
+            # Public metadata must never carry private observations or the internal plan.
+            return WithReasoning(out.action, "Selected a legal action.")
         return out
 
     def choose_message(self, state, context):
         self._prep(state, context)
         out = super().choose_message(state, context)
+        if context.game_type == "werewolf" and self.coordination:
+            if self._speech_day != self.book.day:
+                self._speech_day, self._sent_today = self.book.day, []
+            if out is not TERMINATE_MESSAGING:
+                words = re.findall(r"\w+", out.content.casefold())
+                text = " ".join(words)
+                signature = tuple(word for word in words if word in STANCE_WORDS or re.search(r"\d", word))
+                recipient = tuple(out.recipients or ())
+                invalid = recipient and recipient[0] not in self.book.alive
+                repeated = any(prior_to == recipient and prior_signature == signature
+                               and SequenceMatcher(None, text, prior).ratio() >= 0.89
+                               for prior_to, prior_signature, prior in self._sent_today)
+                if invalid or repeated:
+                    self._round_ended = True
+                    out = TERMINATE_MESSAGING
+                else:
+                    self._sent_today.append((recipient, signature, text))
         self._record(context, "message", state, getattr(out, "content", "END"), getattr(out, "recipients", None))
         return out
 
-    def _record(self, context, kind, state, choice, extra):
+    def _record(self, context, kind, state, choice, extra, action_label=None):
         """一行一筆 JSON，之後拿來算勝率、投票準確度、做 reflection。"""
-        if context.game_type != "werewolf":
+        if not self.record or context.game_type != "werewolf":
             return
         try:
             LOG_DIR.mkdir(exist_ok=True)
             row = {"seat": context.seat_position, "kind": kind,
                    "sub_phase": (state.raw.get("game_state") or {}).get("phase"),
-                   "choice": choice, "extra": extra, "notes": self.notes_provider.notes,
+                   "choice": choice, "action_label": action_label, "extra": extra, "notes": self.notes_provider.notes,
                    "messages": self._transcript[-10:],
                    "game_state": state.raw.get("game_state")}  # 原始資料，確認 vote_history 格式用
             with open(LOG_DIR / f"{context.session_id}_seat{context.seat_position}.jsonl", "a", encoding="utf-8") as f:
@@ -373,8 +661,25 @@ class MyAgent(LLMAgent):
 # 聊天裡的指控："suspect Player3"、"vote Player3"、"Player3 is a wolf"
 ACCUSE = re.compile(r"(?:suspect|vote|voting|accuse)\w*\s+(?:on\s+)?Player(\d+)|Player(\d+)\s+is\s+(?:a\s+)?(?:were)?wolf", re.I)
 
-# 公開理由裡會洩漏身份的字
-LEAK = re.compile(r"\b(seer|checked|check|investigat\w*|my ally|fellow wolf|partner|teammate)\b", re.I)
+CHECK_RESULT = re.compile(r"\bPlayer(\d+) is (wolf|villager)\b", re.I)
+SEER_CLAIM = re.compile(r"(?:^|[.!]\s+)(?:(?:no,\s*)?seer here\b|(?:no,\s*)?i(?: am|'m) (?:the |a )?seer\b)", re.I)
+SELF_WOLF = re.compile(r"\bi(?: am|'m) (?:the |a )?(?:were)?wolf\b", re.I)
+CLAIM_RESULT = re.compile(r"(?:check(?:ed)?|investigated)\s+Player(\d+)\s*(?:is|as|:|=|→|->)\s*(wolf|villager)\b", re.I)
+REPORT_SUBJECT = r"(?:they(?: are| were|['’]re)|(?:he|she)(?: is|['’]s))"
+FIRST_PERSON_REPORTS = (
+    re.compile(r"^(?:I(?: am|['’]m) (?:the |a )?seer\s*;\s*)?"
+               r"I (?:investigated|checked) Player(\d+)(?: and |;\s*)(?:(?:found|learned) (?:that )?)?"
+               rf"{REPORT_SUBJECT} (?:a )?(wolf|villager)\b", re.I),
+    re.compile(r"^I suspect Player(\d+) because my investigation (?:revealed|confirmed|showed) (?:that )?"
+               rf"{REPORT_SUBJECT} (?:a )?(wolf|villager)\b", re.I),
+)
+SEAT_REFERENCE = re.compile(r"\bPlayer\d+\b", re.I)
+INTENT = re.compile(r"^(?:I (?:vote|plan to vote|will vote|am voting)|I['’]ll vote) (?:for )?Player(\d+)\b", re.I)
+CONDITIONAL = re.compile(r"\b(?:if|unless|assuming)\b", re.I)
+
+
+def _count(rules, *keys):
+    return next((rules[key] for key in keys if type(rules.get(key)) is int and rules[key] >= 0), None)
 
 # 假裝是系統、叫人公布身份/照做的訊息
 INJECTION = re.compile(
@@ -392,7 +697,7 @@ def _votes_by_day(votes):
 
 
 def _seat_from_label(name):
-    m = re.search(r"Player(\d+)", str(name or ""))
+    m = re.fullmatch(r"Player(\d+)", str(name or "").strip(), re.I)
     return int(m.group(1)) if m else None
 
 
@@ -434,6 +739,8 @@ def pick_provider():
     if os.environ.get("DRY_RUN") == "1":
         return DryRunProvider()
     if os.environ.get("ANTHROPIC_API_KEY"):
+        from agent.claude_provider import claude_from_env
+
         return claude_from_env()
     if os.environ.get("DEEPSEEK_API_KEY"):
         return deepseek_from_env()

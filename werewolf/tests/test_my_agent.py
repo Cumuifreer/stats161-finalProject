@@ -25,16 +25,19 @@ class FakeLLM:
         return self.answer
 
 
-def state(obs, legal=(), dead=(), votes=None, alive=range(7), sub="day_vote", phase="moving", msgs=()):
+def state(obs, legal=(), dead=(), votes=None, alive=None, sub="day_vote", phase="moving", msgs=(), size=7):
+    if alive is None:
+        alive = range(size)
+    players = PLAYERS if size == 7 else [{"position": i, "name": f"Bot{i}"} for i in range(size)]
     raw = {
         "session_id": "w", "game_type": "werewolf", "status": "in_progress", "state_version": 5,
         "phase": phase, "observation": obs, "is_terminal": False, "is_current_actor": True,
-        "your_position": 2, "players": PLAYERS, "eliminated": False,
+        "your_position": 2, "players": players, "eliminated": False,
         "game_state": {"day": 2, "phase": sub, "alive": [f"Bot{i}" for i in alive], "dead": list(dead),
                        "vote_history": votes},
         "new_messages": [{"seq": i, "sender": s, "recipients": [], "content": t, "type": "chat"} for i, (s, t) in enumerate(msgs)],
         "legal_actions": {"session_id": "w", "state_version": 5, "actions": [
-            {"action_id": a, "label": f"Vote Player{a}", "input": {"session_id": "w", "action_id": a, "state_version": 5}}
+            {"action_id": a, "label": "Abstain" if int(a) == size else f"Vote Player{a}", "input": {"session_id": "w", "action_id": a, "state_version": 5}}
             for a in legal]},
     }
     return GameState.from_mcp_state(raw)
@@ -179,7 +182,7 @@ def test_bayes_self_reveal_and_pairs():
     b.update(state("Your role: VILLAGER"), [{"from": "Player6", "text": "ok fine, I'm a wolf"}])
     p = b.wolf_probs()
     assert max(p, key=p.get) == 6 and abs(sum(p.values()) - 2.0) < 1e-6  # 機率加起來 = 2 隻狼
-    assert 6 in b.summary()["likely_wolf_pairs"][0][0]
+    assert 6 in b.summary()["likely_wolf_teams"][0][0]
 
 
 def test_public_reason_hides_role():
@@ -218,3 +221,109 @@ def test_accusations_and_dms():
     assert [4, 2] in sm["accusations"] and [4, 6] in sm["accusations"]
     assert sm["private_messages_to_me"][0]["from"] == 5 and sm["sent_private_message_today"]
     assert b.wolf_probs()[4] > b.wolf_probs()[3]   # 指控我的人比較可疑
+
+
+def test_official_table_counts_and_private_constraints():
+    book = Notebook()
+    s = state(
+        "Your role: SEER\nYour investigations: Player12 is wolf, Player7 is villager",
+        dead=[{"day": 1, "player": "Bot10", "role": "wolf", "cause": "vote"}],
+        size=14, alive=[i for i in range(14) if i != 10],
+    )
+    book.update(s, [{"from": "Player8", "text": "I am the seer. Checked Player7: wolf."}])
+    p = book.wolf_probs()
+    assert p[12] == 1 and p[7] == 0 and sum(p.values()) == pytest.approx(2)
+    assert all(len(team) == 3 and {10, 12}.issubset(team) for team, _ in book.teams)
+    assert book.summary()["public_claim_reports_unverified"] == {8: {7: ["wolf"]}}
+
+
+def test_wolf_table_count_is_derived_from_actual_allies():
+    book = Notebook()
+    book.update(state("Your role: WOLF\nYour fellow wolves: Player8, Player13", size=14), [])
+    assert book.allies == {8, 13} and book.summary()["starting_wolves"] == 3
+    assert book.wolf_probs()[13] == 1
+
+
+def test_custom_config_and_display_names_with_player_tokens():
+    s = state("Your role: VILLAGER", size=14)
+    s.raw["players"][12]["name"] = "Player7's Village"
+    s.raw["game_state"]["alive"][12] = "Player7's Village"
+    s.raw["game_state"]["vote_history"] = [{"day": 1, "votes": {"Player7's Village": "Bot13"}}]
+    book = Notebook()
+    book.update(s, [], {"num_wolves": 4, "num_seers": 2})
+    assert book.votes == [(1, 12, 13)]
+    assert book.summary()["starting_seers"] == 2
+    assert sum(book.wolf_probs().values()) == pytest.approx(4)
+
+
+def test_fourteen_player_fallback_treats_seat_seven_as_a_vote():
+    from examples.llm.providers import ProviderError
+
+    class Unavailable(FakeLLM):
+        def complete_structured(self, messages, name, schema, timeout=None):
+            raise ProviderError("offline")
+
+    agent = MyAgent(Unavailable(None), log=lambda *_: None)
+    s = state("Your role: SEER\nYour investigations: Player7 is wolf", legal=[0, 7, 14], size=14)
+    assert agent.choose_action(s, CTX).action.action_id == "7"
+
+
+def test_private_and_quoted_claims_do_not_enter_public_evidence():
+    book = Notebook()
+    book.update(state("Your role: VILLAGER", size=14), [
+        {"from": "Player4", "to": ["Player2"], "text": "I am the seer. Checked Player8: wolf."},
+        {"from": "Player5", "to": "everyone", "text": 'Player6 wrote "I am the seer".'},
+        {"from": "Player6", "to": "everyone", "text": "I will vote Player11."},
+    ])
+    assert not book.seer_claims and book.current_intents() == {6: 11}
+    assert book.dms_to_me[0]["from"] == 4
+
+
+def test_legacy_and_current_logs_distinguish_abstention_from_player_seven():
+    from scripts.log_stats import is_abstain
+    old = {"choice": "7", "game_state": {"alive": list(range(10)), "dead": list(range(4))}}
+    assert not is_abstain(old)
+    assert is_abstain({**old, "choice": "14"})
+    assert is_abstain({"choice": "7", "action_label": "Abstain"})
+
+
+def test_duplicate_speech_terminates_the_current_window():
+    from altruagent import TERMINATE_MESSAGING
+
+    llm = FakeLLM({"decision": "send", "recipient": None, "message": "I will vote Player7. Look at the Day 1 ballot."})
+    agent = MyAgent(llm, log=lambda *_: None)
+    s = state("Your role: VILLAGER", phase="messaging", size=14)
+    assert agent.choose_message(s, CTX).content.startswith("I will vote Player7")
+    assert agent.choose_message(s, CTX) is TERMINATE_MESSAGING
+
+
+def test_exhausted_messaging_clock_does_not_call_provider():
+    from altruagent import TERMINATE_MESSAGING
+
+    llm = FakeLLM({"decision": "send", "recipient": None, "message": "Time is up."})
+    agent = MyAgent(llm, log=lambda *_: None)
+    s = state("Your role: VILLAGER", phase="messaging", size=14)
+    s.raw["messaging_seconds_left"] = 2
+    assert agent.choose_message(s, CTX) is TERMINATE_MESSAGING and not llm.calls
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("I will vote Player7. Please review yesterday's recorded tally before voting.",
+     "I will vote Player8. Please review yesterday's recorded tally before voting."),
+    ("I am the seer. Checked Player11: wolf. Please review my earlier public statement.",
+     "I am the seer. Checked Player11: villager. Please review my earlier public statement."),
+    ("I will vote Player7. Please review yesterday's recorded tally before voting.",
+     "I won't vote Player7. Please review yesterday's recorded tally before voting."),
+])
+def test_similar_speech_preserves_a_material_revision(before, after):
+    from difflib import SequenceMatcher
+    import re
+
+    normalize = lambda text: " ".join(re.findall(r"\w+", text.casefold()))
+    assert SequenceMatcher(None, normalize(before), normalize(after)).ratio() >= 0.89
+    llm = FakeLLM({"decision": "send", "recipient": None, "message": before})
+    agent = MyAgent(llm, log=lambda *_: None)
+    s = state("Your role: VILLAGER", phase="messaging", size=14)
+    assert agent.choose_message(s, CTX).content == before
+    llm.answer = {"decision": "send", "recipient": None, "message": after}
+    assert agent.choose_message(s, CTX).content == after
