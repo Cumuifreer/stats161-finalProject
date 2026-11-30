@@ -439,7 +439,58 @@ def effectiveness(move, attacker, foe, fields=()):
     return multiplier
 
 
-def effect_notes(action, decision):
+UTILITY_ATTACKS = frozenset({"bodypress", "foulplay", "knockoff", "uturn", "voltswitch", "flipturn", "partingshot",
+                             "grassyglide", "fakeout", "snarl", "icywind", "electroweb", "ruination", "superfang"})
+HITS = {"iciclespear": 3.5, "scaleshot": 3.5, "bulletseed": 3.5, "rockblast": 3.5, "surgingstrikes": 4.5,
+        "tripleaxel": 4.0, "populationbomb": 6.0}
+DOWNGRADE_RATIO = 1.8
+
+
+def _power(move, row, attacker, foe, fields):
+    value = effectiveness(move, attacker, foe, fields)
+    if value is None:
+        return None
+    stab = 1.5 if move_type(move, attacker) in {str(t).lower() for t in (attacker or {}).get("types") or ()} else 1.0
+    return (row.get("base_power") or 0) * HITS.get(move, 1.0) * stab * value * (row.get("accuracy") or 1.0)
+
+
+def downgrades(action, decision):
+    """Slots whose plain attack is clearly weaker (by type, STAB and power) than another attack on the same target.
+
+    Utility and priority moves are exempt, and so are low-HP targets where any hit is enough."""
+    issues = []
+    active = decision.observation.get("active") or []
+    foes = decision.observation.get("opponents") or []
+    fields = decision.observation.get("fields") or ()
+    for i, slot in enumerate(SLOTS):
+        part = action.get(slot) if isinstance(action, dict) else None
+        move = _move(part)
+        row = _move_info(decision, i, move) if move else {}
+        target = (part or {}).get("target")
+        if (not move or move in UTILITY_ATTACKS or (row.get("base_power") or 0) <= 0 or row.get("target") in SPREAD
+                or (row.get("priority") or 0) > 0 or target not in (1, 2)):
+            continue
+        foe = foes[target - 1] if target - 1 < len(foes) else None
+        attacker = active[i] if i < len(active) else None
+        if not isinstance(foe, dict) or foe.get("hp", 1) <= LOW_HP + .10:
+            continue
+        chosen = _power(move, row, attacker, foe, fields)
+        if chosen is None:
+            continue
+        moves = decision.move_info[i] if i < len(decision.move_info or ()) else {}
+        for other, alt in (moves or {}).items():
+            if (other == move or other in UTILITY_ATTACKS or (alt.get("base_power") or 0) < 75
+                    or (alt.get("priority") or 0) > 0 or alt.get("target") in SPREAD
+                    or alt.get("category") != row.get("category")):
+                continue  # compare physical with physical and special with special (sets differ in Atk/SpA)
+            better = _power(other, alt, attacker, foe, fields)
+            if better is not None and better >= DOWNGRADE_RATIO * max(chosen, 1.0):
+                issues.append(f"{slot}: {move} -> {foe.get('species')} is much weaker than {other}")
+                break
+    return issues
+
+
+def effect_notes(action, decision, priority_ok=True):
     """For each single-target attack: how effective it is, and whether this Pokemon has a clearly better-typed attack."""
     notes = []
     active = decision.observation.get("active") or []
@@ -452,6 +503,8 @@ def effect_notes(action, decision):
         target = (part or {}).get("target")
         if not move or (info.get("base_power") or 0) <= 0 or info.get("target") in SPREAD or target not in (1, 2):
             continue
+        if not priority_ok and (info.get("priority") or 0) > 0:
+            continue  # priority attacks (Sucker Punch, Fake Out, Aqua Jet) are chosen for speed, not damage
         foe = foes[target - 1] if target - 1 < len(foes) else None
         attacker = active[i] if i < len(active) else None
         value = effectiveness(move, attacker, foe, fields)

@@ -14,7 +14,7 @@ from .game import PREVIEW
 MODES = {"think", "fast"}
 MARGIN = 0.10          # candidates must score within this much of the simulator's pick
 MAX_CANDIDATES = 4
-EXTRA_SECONDS = 12.0   # time allowed past the reviewer deadline (live preview cap is 59 s)
+EXTRA_SECONDS = 4.0    # time allowed past the reviewer deadline (live preview cap is 59 s; 12 s overran once)
 TIMEOUT = {"think": 25.0, "fast": 6.0}
 SPEED_CONTROL = {"tailwind", "trickroom", "icywind", "electroweb", "bleakwindstorm", "scaryface", "thunderwave"}
 

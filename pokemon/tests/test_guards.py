@@ -345,3 +345,27 @@ def test_notes_point_to_better_typed_attack():
     assert notes == ["kowtowcleave -> fluttermane: neutral (x1); ironhead would be super effective (x2)"]
     notes = effect_notes({"slot_1": {"type": "move", "move_id": "ironhead", "target": 2}}, dec)
     assert notes == ["ironhead -> sylveon: super effective (x2)"]
+
+
+# --- v8: the LLM may not switch to a type downgrade -------------------------
+from pokemon_agent.guards import downgrades
+
+
+def test_downgrade_detected_but_priority_moves_exempt():
+    moves = {"kowtowcleave": {"base_power": 85, "priority": 0, "target": "normal", "category": "physical"},
+             "ironhead": {"base_power": 80, "priority": 0, "target": "normal", "category": "physical"},
+             "suckerpunch": {"base_power": 70, "priority": 1, "target": "normal", "category": "physical"}}
+    dec = board([{}, {"types": ["dark", "steel"]}], [foe("fluttermane", ["ghost", "fairy"]), foe("x", ["water"])],
+                [{}, moves])
+    assert downgrades({"slot_1": {"type": "move", "move_id": "kowtowcleave", "target": 1}}, dec)
+    assert not downgrades({"slot_1": {"type": "move", "move_id": "suckerpunch", "target": 1}}, dec)
+    assert not downgrades({"slot_1": {"type": "move", "move_id": "ironhead", "target": 1}}, dec)
+
+
+def test_downgrade_ignores_other_category_and_low_hp():
+    # Iron Valiant on this platform is a special attacker: physical Close Combat is no better than Moonblast.
+    moves = {"moonblast": {"base_power": 95, "priority": 0, "target": "normal", "category": "special"},
+             "closecombat": {"base_power": 120, "priority": 0, "target": "normal", "category": "physical"}}
+    dec = board([{}, {"types": ["fairy", "fighting"]}], [foe("archaludon", ["steel", "dragon"]), foe("x", ["water"], 0.2)],
+                [{}, moves])
+    assert not downgrades({"slot_1": {"type": "move", "move_id": "moonblast", "target": 1}}, dec)

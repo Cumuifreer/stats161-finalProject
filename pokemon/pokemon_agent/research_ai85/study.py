@@ -81,9 +81,11 @@ def review_battle(service, planner, *, last_turn=5):
         menu, scores = matches.advice_menu(selected, review)
         if timeout < 2.0 or not scores:
             return selected
+        # The LLM may not switch to an option that wastes type effectiveness; the search's own pick stays allowed.
         viable = [(action, score) for action, score in zip(menu, scores, strict=True)
                   if score["mean_relative_to_default"] >= -.10 and score["worst_relative_to_default"] >= -.30
-                  and not guards.hard_issues(action, decision, tracker)]
+                  and not guards.hard_issues(action, decision, tracker)
+                  and (action == selected or not guards.downgrades(action, decision))]
         situational = {}
         for action, score, reason in guards.situational_options(review, selected, decision, tracker):
             if all(action != existing for existing, _ in viable):
