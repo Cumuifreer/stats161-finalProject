@@ -1,3 +1,4 @@
+import json
 from pokemon_agent.game import BATTLE, Decision
 from pokemon_agent.guards import FieldTracker, hard_issues, repair, warnings
 
@@ -369,3 +370,69 @@ def test_downgrade_ignores_other_category_and_low_hp():
     dec = board([{}, {"types": ["fairy", "fighting"]}], [foe("archaludon", ["steel", "dragon"]), foe("x", ["water"], 0.2)],
                 [{}, moves])
     assert not downgrades({"slot_1": {"type": "move", "move_id": "moonblast", "target": 1}}, dec)
+
+
+# --- v9: draft advisor ------------------------------------------------------
+from collections import Counter as _Counter
+
+from pokemon_agent import draft_llm
+from pokemon_agent.game import DRAFT, Decision
+
+CARD = {
+    "fm": {"card_id": "fm", "species": "Flutter Mane", "ability": "Protosynthesis", "item": "Booster Energy",
+           "moves": ["Moonblast", "Shadow Ball", "Icy Wind", "Protect"]},
+    "ka": {"card_id": "ka", "species": "Kingambit", "ability": "Supreme Overlord", "item": "Black Glasses",
+           "moves": ["Sucker Punch", "Iron Head", "Kowtow Cleave", "Protect"]},
+    "in": {"card_id": "in", "species": "Incineroar", "ability": "Intimidate", "item": "Safety Goggles",
+           "moves": ["Fake Out", "Knock Off", "Parting Shot", "Flare Blitz"]},
+    "to": {"card_id": "to", "species": "Tornadus", "ability": "Prankster", "item": "Mental Herb",
+           "moves": ["Bleakwind Storm", "Taunt", "Tailwind", "Protect"]},
+}
+
+
+def test_card_facts_roles_and_matchups():
+    facts = draft_llm.card_facts(CARD["ka"], own=[CARD["in"]], foes=[CARD["fm"]])
+    assert facts["threatened_by"] == [] and facts["strong_into"] == ["Flutter Mane"]
+    assert draft_llm.roles(CARD["in"]) == ["Fake Out", "Intimidate", "pivot"]
+    assert "speed control" in draft_llm.team_facts([CARD["in"]], [])["we_lack"]
+    assert "speed control" not in draft_llm.team_facts([CARD["to"]], [])["we_lack"]
+
+
+class FakeDraft:
+    def __init__(self, pick):
+        self.pick, self.counts = pick, _Counter()
+
+    def __call__(self, decision):
+        return self.pick
+
+
+def draft_decision():
+    obs = {"cards": [CARD["ka"], CARD["in"], CARD["to"]], "picked": [], "opponent_picked": [{"card_id": "fm",
+           "species": "Flutter Mane"}], "pick": 2}
+    actions = [{"type": "draft_pick", "card_id": key} for key in ("ka", "in", "to")]
+    return Decision(DRAFT, obs, actions, [], 14.0, None)
+
+
+def advisor_with(reply, scores):
+    inner = FakeDraft({"type": "draft_pick", "card_id": "ka"})
+    service = FakeService(reply)
+    advisor = draft_llm.DraftAdvisor(inner, service, "fast")
+    advisor.candidates = lambda decision, chosen: [chosen, {"type": "draft_pick", "card_id": "in"},
+                                                   {"type": "draft_pick", "card_id": "to"}]
+    advisor.score = lambda decision, ranked, deadline: scores
+    return advisor, service
+
+
+def test_draft_llm_switches_only_among_near_ties():
+    advisor, service = advisor_with('{"id":"1","reason":"Intimidate and Fake Out"}', [0.60, 0.59, 0.40])
+    assert advisor(draft_decision())["card_id"] == "in"
+    assert advisor.counts["llm_draft_changed"] == 1
+    sent = json.loads(service.bodies[-1]["messages"][1]["content"])
+    assert set(sent["candidates"]) == {"0", "1"}  # Tornadus is 0.20 below the model pick and is not offered
+
+
+def test_draft_llm_keeps_model_pick_on_bad_reply_or_no_ties():
+    advisor, _ = advisor_with("not json", [0.60, 0.59, 0.58])
+    assert advisor(draft_decision())["card_id"] == "ka"
+    advisor, service = advisor_with('{"id":"1"}', [0.60, 0.40, 0.30])
+    assert advisor(draft_decision())["card_id"] == "ka" and not service.bodies

@@ -34,7 +34,7 @@ from .release_live import BoundedWorker, FullTestingAgent, check_assets
 from .research_ai85.providers import FLASH, JEV, KEY_NAMES, credential_files, credentials
 from .sim import SEATS, Showdown, _draft, play_battle
 
-TOGGLES = ("POKEMON_MOVE_BUDGET", "POKEMON_WORLDS", "POKEMON_PREVIEW_LLM")
+TOGGLES = ("POKEMON_MOVE_BUDGET", "POKEMON_WORLDS", "POKEMON_PREVIEW_LLM", "POKEMON_DRAFT_LLM")
 FALLBACKS = ("timeout_fallback", "worker_error_fallback", "clock_fallback")
 
 
@@ -179,6 +179,8 @@ def main():
     parser.add_argument("--label-b", default="other")
     parser.add_argument("--b-toggles", action="store_true",
                         help="also give side B the POKEMON_* switches from .env (default: side B runs without them)")
+    parser.add_argument("--b-unset", action="append", default=[], metavar="NAME",
+                        help="with --b-toggles: switch that side B does NOT get (repeatable), e.g. POKEMON_DRAFT_LLM")
     parser.add_argument("--seed", type=int, default=7100)
     parser.add_argument("--pairs", type=int, default=10)
     parser.add_argument("--output", type=Path, required=True)
@@ -206,7 +208,7 @@ def main():
     env_a = {**os.environ, **toggles}
     env_b = {k: v for k, v in os.environ.items() if k not in TOGGLES}
     if args.b_toggles:
-        env_b.update(toggles)
+        env_b.update({k: v for k, v in toggles.items() if k not in args.b_unset})
 
     folders = {"A": args.a.resolve(), "B": args.b.resolve()}
     for side, env in (("A", env_a), ("B", env_b)):

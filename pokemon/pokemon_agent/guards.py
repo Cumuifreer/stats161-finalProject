@@ -256,6 +256,14 @@ def option_notes(action, decision):
             notes.append(f"switches out {active[i]['species']} to reset Attack {stage}")
         elif part and _move_info(decision, i, _move(part)).get("category") == "physical":
             notes.append(f"{active[i]['species']} attacks physically at Attack {stage} (heavily reduced damage)")
+    reserves = decision.observation.get("reserves") or {}
+    for slot in SLOTS:
+        part = action.get(slot) if isinstance(action, dict) else None
+        if part and part.get("type") == "switch":
+            hp = (reserves.get(part.get("species")) or {}).get("hp")
+            if hp is not None and 0 < hp <= LOW_HP + .10:
+                notes.append(f"switches in {part['species']} at {hp:.0%} HP: it will likely be knocked out, "
+                             "so only choose this as a deliberate sacrifice to bring another Pokemon in safely")
     return notes + effect_notes(action, decision)
 
 
@@ -328,6 +336,7 @@ MOVE_TYPE = {
     "thunderclap": "electric", "voltswitch": "electric", "flamethrower": "fire",
     "earthpower": "ground", "stoneedge": "rock", "crunch": "dark", "playrough": "fairy", "outrage": "dragon",
     "drainingkiss": "fairy", "energyball": "grass", "airslash": "flying", "bravebird": "flying",
+    "lowkick": "fighting", "facade": "normal", "weatherball": "normal",
 }
 TYPE_IMMUNE = {"normal": {"ghost"}, "electric": {"ground"}, "fighting": {"ghost"}, "poison": {"steel"},
                "ground": {"flying"}, "psychic": {"dark"}, "ghost": {"normal"}, "dragon": {"fairy"}}

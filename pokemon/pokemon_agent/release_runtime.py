@@ -8,7 +8,7 @@ import json
 import os
 import sys
 
-from . import preview_llm, wide85
+from . import draft_llm, preview_llm, wide85
 from .action_scout85 import ActionScout85
 from .battle_league import configure_torch
 from .combination_space import CardSpace
@@ -117,6 +117,10 @@ class Runtime:
                     and not isinstance(preview.reviewer, preview_llm.PreviewAdvisor)):
                 advisor = preview_llm.PreviewAdvisor(preview.reviewer, self.services[FLASH], preview, mode)
                 self.stack.enter_context(patch.object(preview, "reviewer", advisor))
+            draft_mode = os.environ.get(draft_llm.ENV, "").strip().lower()
+            if draft_mode in draft_llm.MODES and not isinstance(self.candidate.draft, draft_llm.DraftAdvisor):
+                drafter = draft_llm.DraftAdvisor(self.candidate.draft, self.services[FLASH], draft_mode)
+                self.stack.enter_context(patch.object(self.candidate, "draft", drafter))
 
     def choose(self, decision, raw, templates, seat):
         offsets = {model: len(service.records) for model, service in self.services.items()}
