@@ -256,7 +256,7 @@ def option_notes(action, decision):
             notes.append(f"switches out {active[i]['species']} to reset Attack {stage}")
         elif part and _move_info(decision, i, _move(part)).get("category") == "physical":
             notes.append(f"{active[i]['species']} attacks physically at Attack {stage} (heavily reduced damage)")
-    return notes
+    return notes + effect_notes(action, decision)
 
 
 # ---------------------------------------------------------------------------
@@ -397,6 +397,75 @@ def immunity_issues(action, decision):
         if immune(move, attacker, foe, fields) and not _partner_finishes_first(action, decision, i, target):
             issues.append(f"{slot}: {move} cannot affect {foe.get('species')} (type/ability immunity)")
     return issues
+
+
+# ---------------------------------------------------------------------------
+# v7: type effectiveness spelled out for the LLM reviewer
+# ---------------------------------------------------------------------------
+SUPER = {"fire": "grass ice bug steel", "water": "fire ground rock", "electric": "water flying",
+         "grass": "water ground rock", "ice": "grass ground flying dragon", "fighting": "normal ice rock dark steel",
+         "poison": "grass fairy", "ground": "fire electric poison rock steel", "flying": "grass fighting bug",
+         "psychic": "fighting poison", "bug": "grass psychic dark", "rock": "fire ice flying bug",
+         "ghost": "psychic ghost", "dragon": "dragon", "dark": "psychic ghost", "steel": "ice rock fairy",
+         "fairy": "fighting dragon dark"}
+RESIST = {"normal": "rock steel", "fire": "fire water rock dragon", "water": "water grass dragon",
+          "electric": "electric grass dragon", "grass": "fire grass poison flying bug dragon steel",
+          "ice": "fire water ice steel", "fighting": "poison flying psychic bug fairy",
+          "poison": "poison ground rock ghost", "ground": "grass bug", "flying": "electric rock steel",
+          "psychic": "psychic steel", "bug": "fire fighting poison flying ghost steel fairy",
+          "rock": "fighting ground steel", "ghost": "dark", "dragon": "steel", "dark": "fighting dark fairy",
+          "steel": "fire water electric steel", "fairy": "fire poison steel"}
+EFFECT_WORDS = {0.0: "no effect", 0.25: "doubly resisted (x0.25)", 0.5: "resisted (x0.5)", 1.0: "neutral (x1)",
+                2.0: "super effective (x2)", 4.0: "super effective (x4)"}
+
+
+def effectiveness(move, attacker, foe, fields=()):
+    """Type multiplier of a move against a foe, or None when the move type is unknown."""
+    mtype = move_type(move, attacker)
+    if not mtype or not isinstance(foe, dict):
+        return None
+    if immune(move, attacker, foe, fields):
+        return 0.0
+    multiplier = 1.0
+    for kind in {str(t).lower() for t in foe.get("types") or ()}:
+        if kind in TYPE_IMMUNE.get(mtype, ()):
+            continue  # immunity removed by Scrappy or Gravity: neutral for this type
+        if move == "freezedry" and kind == "water":
+            multiplier *= 2
+        elif kind in SUPER.get(mtype, "").split():
+            multiplier *= 2
+        elif kind in RESIST.get(mtype, "").split():
+            multiplier *= .5
+    return multiplier
+
+
+def effect_notes(action, decision):
+    """For each single-target attack: how effective it is, and whether this Pokemon has a clearly better-typed attack."""
+    notes = []
+    active = decision.observation.get("active") or []
+    foes = decision.observation.get("opponents") or []
+    fields = decision.observation.get("fields") or ()
+    for i, slot in enumerate(SLOTS):
+        part = action.get(slot) if isinstance(action, dict) else None
+        move = _move(part)
+        info = _move_info(decision, i, move) if move else {}
+        target = (part or {}).get("target")
+        if not move or (info.get("base_power") or 0) <= 0 or info.get("target") in SPREAD or target not in (1, 2):
+            continue
+        foe = foes[target - 1] if target - 1 < len(foes) else None
+        attacker = active[i] if i < len(active) else None
+        value = effectiveness(move, attacker, foe, fields)
+        if value is None:
+            continue
+        text = f"{move} -> {foe.get('species')}: {EFFECT_WORDS.get(value, f'x{value:g}')}"
+        moves = decision.move_info[i] if i < len(decision.move_info or ()) else {}
+        better = [(effectiveness(other, attacker, foe, fields) or 0, other) for other, row in (moves or {}).items()
+                  if other != move and (row.get("base_power") or 0) >= 60 and row.get("target") not in SPREAD]
+        best = max(better, default=(0, None))
+        if best[1] and best[0] >= 2 * max(value, .25):
+            text += f"; {best[1]} would be {EFFECT_WORDS.get(best[0], f'x{best[0]:g}')}"
+        notes.append(text)
+    return notes
 
 
 def repair(selected, decision, tracker, review):

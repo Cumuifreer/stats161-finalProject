@@ -319,3 +319,29 @@ def test_abilities_spread_moves_and_unknown_moves():
     dec = board([{}, {}], [foe("a", ["flying"]), foe("b", ["fire"])],
                 [{"earthquake": {"base_power": 100, "priority": 0, "target": "alladjacent"}}, {}])
     assert not immunity_issues({"slot_0": {"type": "move", "move_id": "earthquake", "target": 0}}, dec)
+
+
+# --- v7: type effectiveness notes ----------------------------------------
+from pokemon_agent.guards import effect_notes, effectiveness
+
+
+def test_effectiveness_values():
+    flutter = foe("fluttermane", ["ghost", "fairy"])
+    assert effectiveness("kowtowcleave", {}, flutter) == 1.0
+    assert effectiveness("ironhead", {}, flutter) == 2.0
+    assert effectiveness("closecombat", {}, flutter) == 0.0
+    assert effectiveness("freezedry", {}, foe("x", ["water", "ground"])) == 4.0
+    assert effectiveness("unknownmove", {}, flutter) is None
+
+
+def test_notes_point_to_better_typed_attack():
+    # Replay of a real game: Kingambit chose Kowtow Cleave into Flutter Mane although Iron Head is super effective.
+    moves = {"kowtowcleave": {"base_power": 85, "priority": 0, "target": "normal"},
+             "ironhead": {"base_power": 80, "priority": 0, "target": "normal"},
+             "suckerpunch": {"base_power": 70, "priority": 1, "target": "normal"}}
+    dec = board([{"species": "chiyu"}, {"species": "kingambit", "types": ["dark", "steel"]}],
+                [foe("fluttermane", ["ghost", "fairy"]), foe("sylveon", ["fairy"])], [{}, moves])
+    notes = effect_notes({"slot_1": {"type": "move", "move_id": "kowtowcleave", "target": 1}}, dec)
+    assert notes == ["kowtowcleave -> fluttermane: neutral (x1); ironhead would be super effective (x2)"]
+    notes = effect_notes({"slot_1": {"type": "move", "move_id": "ironhead", "target": 2}}, dec)
+    assert notes == ["ironhead -> sylveon: super effective (x2)"]
