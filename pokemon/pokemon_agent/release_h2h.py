@@ -75,8 +75,11 @@ def code_location(project, env):
         cwd=project, env=env, text=True).strip()
 
 
-def play(engine, assets, translator, cards, root, a_seat, sides):
-    """One game. sides = {"A": (label, worker_type), "B": (...)}; side A sits in a_seat."""
+def play(engine, assets, translator, cards, root, a_seat, sides, log_dir=None):
+    """One game. sides = {"A": (label, worker_type), "B": (...)}; side A sits in a_seat.
+
+    With log_dir, every decision of each side is written to log_dir/<pool>-A<seat>-<side>.jsonl in the
+    same format as the Testing console capture, so the usual analysis scripts can read it."""
     pool, first, battle_seed = sample_game(cards, root)
     seat_side = {a_seat: "A", other(a_seat): "B"}
     banks = dict.fromkeys(SEATS, BATTLE_BANK)
@@ -85,6 +88,12 @@ def play(engine, assets, translator, cards, root, a_seat, sides):
     sources = {seat: Counter() for seat in SEATS}
     timeout_rng = Random(f"h2h/{root}/clock")
     agents = {seat: FullTestingAgent(assets, worker_type=sides[seat_side[seat]][1]) for seat in SEATS}
+    if log_dir is not None:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        for seat in SEATS:
+            path = log_dir / f"{root}-A{a_seat}-{seat_side[seat]}.jsonl"
+            path.unlink(missing_ok=True)  # a rerun of an unfinished game starts its log fresh
+            agents[seat].capture = path
     try:
         policies = {seat: ReleaseSeat(agents[seat], translator, f"{root}-{seat_side[seat]}", seat) for seat in SEATS}
 
@@ -118,6 +127,7 @@ def play(engine, assets, translator, cards, root, a_seat, sides):
         api = {seat_side[seat]: policies[seat].api for seat in SEATS}
         return dict(seed=root, a_seat=a_seat, winner_side=seat_side.get(winner), winner=winner, first=first,
                     turns=len(clocks[a_seat][BATTLE]),
+                    rosters={seat_side[seat]: rosters[seat] for seat in SEATS} if isinstance(rosters, dict) else None,
                     sources={k: dict(v) for k, v in by_side(sources).items()},
                     events={k: dict(v) for k, v in by_side(events).items()},
                     clocks={k: {p: v for p, v in c.items()} for k, c in by_side(clocks).items()},
@@ -223,9 +233,9 @@ def main():
     with Showdown() as engine:
         for number, (root, a_seat) in enumerate(plan, 1):
             started = perf_counter()
-            game = play(engine, assets, translator, cards, root, a_seat, sides)
+            game = play(engine, assets, translator, cards, root, a_seat, sides, output / "decisions")
             with results.open("a", encoding="utf-8") as out:
-                out.write(json.dumps(game) + "\n")
+                out.write(json.dumps(game, default=str) + "\n")
             games.append(game)
             a_wins = sum(g["winner_side"] == "A" for g in games)
             winner = labels.get(game["winner_side"], "draw")
