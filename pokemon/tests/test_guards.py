@@ -394,8 +394,10 @@ def test_card_facts_roles_and_matchups():
     facts = draft_llm.card_facts(CARD["ka"], own=[CARD["in"]], foes=[CARD["fm"]])
     assert facts["threatened_by"] == [] and facts["strong_into"] == ["Flutter Mane"]
     assert draft_llm.roles(CARD["in"]) == ["Fake Out", "Intimidate", "pivot"]
-    assert "speed control" in draft_llm.team_facts([CARD["in"]], [])["we_lack"]
-    assert "speed control" not in draft_llm.team_facts([CARD["to"]], [])["we_lack"]
+    assert "speed control" in draft_llm.team_facts([CARD["in"], CARD["ka"]], [])["we_lack"]
+    assert "speed control" not in draft_llm.team_facts([CARD["to"], CARD["ka"]], [])["we_lack"]
+    early = draft_llm.team_facts([CARD["in"]], [], available=[CARD["to"], CARD["fm"], CARD["ka"]])
+    assert "we_lack" not in early and early["role_supply"]["speed control"] == 2
 
 
 class FakeDraft:
@@ -435,4 +437,10 @@ def test_draft_llm_keeps_model_pick_on_bad_reply_or_no_ties():
     advisor, _ = advisor_with("not json", [0.60, 0.59, 0.58])
     assert advisor(draft_decision())["card_id"] == "ka"
     advisor, service = advisor_with('{"id":"1"}', [0.60, 0.40, 0.30])
+    assert advisor(draft_decision())["card_id"] == "ka" and not service.bodies
+
+
+def test_draft_llm_is_stricter_on_early_picks():
+    # Our first pick: 0.02 below the model pick is outside the early margin, so nothing is asked.
+    advisor, service = advisor_with('{"id":"1"}', [0.60, 0.58, 0.40])
     assert advisor(draft_decision())["card_id"] == "ka" and not service.bodies

@@ -23,6 +23,8 @@ from .game import DRAFT, ident
 ENV = "POKEMON_DRAFT_LLM"
 MODES = {"fast", "think"}
 MARGIN = 0.03              # value gap (win-probability units) allowed below the learned pick
+EARLY_MARGIN = 0.015       # stricter for our first two picks, where raw power matters most
+EARLY_PICKS = 2
 MAX_CANDIDATES = 4
 SCORE_SECONDS = 4.0        # time allowed for scoring candidates
 RESERVE = 4.0              # seconds kept free before the pick deadline
@@ -68,8 +70,10 @@ INSTRUCTION = (
     "by a team-value model; value_vs_model_pick is its estimated win-probability difference to candidate 0 "
     "(differences below about 0.03 are noise). Use the facts: prefer a pick that covers the opponent's picks "
     "(strong_into), is not threatened by many of them, does not stack a weakness the team already has, and fills a "
-    "missing role (speed control, Fake Out, Intimidate, redirection). Also consider denying the opponent a card "
-    "that would be strong against our team. Prefer candidate 0 unless another candidate has a concrete advantage. "
+    "missing role (speed control, Fake Out, Intimidate, redirection). role_supply counts how many cards still in "
+    "the pool offer each role: a role offered by several cards can be filled later, so with our first two picks "
+    "prefer the strongest standalone threat (or deny one) over a support role. Also consider denying the opponent a "
+    "card that would be strong against our team. Prefer candidate 0 unless another candidate has a concrete advantage. "
     'Return JSON only: {"id":"0","reason":"one sentence"}.'
 )
 
@@ -121,16 +125,22 @@ def card_facts(card, own, foes):
             "strong_into": strong, "threatened_by": threatened, "adds_to_shared_weakness": stacked}
 
 
-def team_facts(own, foes):
+KEY_ROLES = (("speed control", SPEED_ROLES), ("Fake Out", {"Fake Out"}), ("Intimidate", {"Intimidate"}),
+             ("redirection", {"redirection"}))
+
+
+def team_facts(own, foes, available=()):
     def has(team, wanted):
         return any(set(roles(card)) & wanted for card in team)
-    return {
+    facts = {
         "our_picks": [{"species": c.get("species"), "types": _types(c), "roles": roles(c)} for c in own],
         "opponent_picks": [{"species": c.get("species"), "types": _types(c), "roles": roles(c)} for c in foes],
-        "we_lack": [name for name, wanted in (("speed control", SPEED_ROLES), ("Fake Out", {"Fake Out"}),
-                                              ("Intimidate", {"Intimidate"}), ("redirection", {"redirection"}))
-                    if not has(own, wanted)],
+        "role_supply": {name: sum(bool(set(roles(card)) & wanted) for card in available)
+                        for name, wanted in KEY_ROLES},
     }
+    if len(own) >= EARLY_PICKS:  # with fewer picks every role is "missing"; that is not a reason to take one
+        facts["we_lack"] = [name for name, wanted in KEY_ROLES if not has(own, wanted)]
+    return facts
 
 
 def parse_id(text):
@@ -217,8 +227,10 @@ class DraftAdvisor:
         if scores is None:
             self.counts["llm_draft_skipped"] += 1
             return chosen
+        early = len(decision.observation.get("picked") or ()) < EARLY_PICKS
+        margin = EARLY_MARGIN if early else MARGIN
         listed = [(action, round(value - scores[0], 3)) for action, value in zip(ranked, scores, strict=True)
-                  if value >= scores[0] - MARGIN]
+                  if value >= scores[0] - margin]
         timeout = min(TIMEOUT[self.mode], budget_end - perf_counter())
         if len(listed) < 2 or timeout < 2.5:
             self.counts["llm_draft_skipped"] += 1
@@ -228,7 +240,8 @@ class DraftAdvisor:
         foes = [self.cards.get(c["card_id"], c) for c in obs.get("opponent_picked") or ()]
         candidates = {str(n): card_facts(self.cards.get(action["card_id"], {"species": action["card_id"]}), own, foes)
                       | {"value_vs_model_pick": delta} for n, (action, delta) in enumerate(listed)}
-        state = {"pick_number": obs.get("pick"), "team": team_facts(own, foes), "candidates": candidates}
+        state = {"pick_number": obs.get("pick"), "our_picks_made": len(own),
+                 "team": team_facts(own, foes, obs.get("cards") or ()), "candidates": candidates}
         think = self.mode == "think"
         body = {"max_tokens": 2500 if think else 200, "thinking": {"type": "enabled" if think else "disabled"},
                 "messages": [{"role": "system", "content": INSTRUCTION},
