@@ -142,7 +142,12 @@ def review_battle(service, planner, *, last_turn=5):
         selected, reason = guards.repair(selected, decision, tracker, review)
         if reason:
             planner.counts["guard_replaced"] += 1
-        final = advise(decision, selected, started)
+        forced = guards.forced_speed(selected, decision, tracker) if guards.speed_mode() == "force" else None
+        if forced is not None:
+            planner.counts["speed_forced"] += 1
+            final = forced  # the rollouts look one turn ahead and undervalue speed control; do not let review undo it
+        else:
+            final = advise(decision, selected, started)
         tracker.record(final, decision)
         return final
 

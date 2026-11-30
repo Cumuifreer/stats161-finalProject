@@ -554,8 +554,45 @@ BASE_SPEED = {
 SPEED_MARGIN = 1.1   # a foe counts as faster only if its base Speed is >10% higher
 
 
+SPEED_SETTER_MIN_HP = 0.4
+
+
+def speed_mode():
+    """'force' (set speed control directly), 'on' (offer it to the LLM) or '' (off)."""
+    value = os.environ.get(SPEED_ENV, "").strip().lower()
+    return "force" if value == "force" else "on" if value in ("on", "1", "true", "yes") else ""
+
+
 def speed_advice_enabled():
-    return os.environ.get(SPEED_ENV, "").strip().lower() in ("on", "1", "true", "yes")
+    return bool(speed_mode())
+
+
+def forced_speed(selected, decision, tracker):
+    """The selected action with one slot changed to Tailwind / Trick Room when that flips who moves first.
+
+    The partner keeps its selected action. Returns None when the rule does not apply, the setter is
+    below SPEED_SETTER_MIN_HP, the setter's chosen move would finish a low-HP foe, or no legal
+    action matches."""
+    move = speed_move_wanted(decision)
+    if not move or sets_speed(selected, move) or not isinstance(selected, dict):
+        return None
+    active = decision.observation.get("active") or []
+    finishing = finishes(selected, decision)
+    for i, slot in enumerate(SLOTS):
+        info = decision.move_info[i] if i < len(decision.move_info or ()) else {}
+        mon = active[i] if i < len(active) else None
+        if move not in (info or {}) or not isinstance(mon, dict) or mon.get("hp", 0) < SPEED_SETTER_MIN_HP:
+            continue
+        own = selected.get(slot) or {}
+        if finishing and _move(own) and (own.get("target") in finishing
+                                         or _move_info(decision, i, _move(own)).get("target") in SPREAD):
+            continue  # keep a knockout on a low-HP foe
+        other = SLOTS[1 - i]
+        for action in decision.actions:
+            if _move(action.get(slot)) == move and action.get(other) == selected.get(other):
+                if not hard_issues(action, decision, tracker):
+                    return action
+    return None
 
 
 def _speed(mon):

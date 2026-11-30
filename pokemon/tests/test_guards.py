@@ -486,3 +486,22 @@ def test_speed_option_offered_only_with_switch(monkeypatch):
     monkeypatch.setenv("POKEMON_SPEED_ADVICE", "on")
     offered = guards.situational_options(review, attack, dec, tracker)
     assert [(a, reason) for a, _, reason in offered] == [(tail, "speed")] and sets_speed(tail, "tailwind")
+
+
+def test_forced_speed_replaces_setter_slot_only(monkeypatch):
+    dec = speed_board(["rillaboom", "archaludon"])
+    dec.observation["active"] = [{"species": "sylveon", "hp": 1.0}, {"species": "tornadus", "hp": 0.9}]
+    attack = {"type": "doubles_turn", "slot_0": {"type": "move", "move_id": "moonblast", "target": 1},
+              "slot_1": {"type": "move", "move_id": "bleakwindstorm", "target": 0}}
+    tail = {"type": "doubles_turn", "slot_0": {"type": "move", "move_id": "moonblast", "target": 1},
+            "slot_1": {"type": "move", "move_id": "tailwind", "target": 0}}
+    other = {"type": "doubles_turn", "slot_0": {"type": "move", "move_id": "moonblast", "target": 2},
+             "slot_1": {"type": "move", "move_id": "tailwind", "target": 0}}
+    dec.actions = [attack, other, tail]
+    tracker = guards.FieldTracker()
+    assert guards.forced_speed(attack, dec, tracker) == tail          # partner keeps its own target
+    assert guards.forced_speed(tail, dec, tracker) is None            # already setting it
+    dec.observation["active"][1]["hp"] = 0.2
+    assert guards.forced_speed(attack, dec, tracker) is None          # setter too low to spend a turn
+    monkeypatch.setenv("POKEMON_SPEED_ADVICE", "force")
+    assert guards.speed_mode() == "force" and guards.speed_advice_enabled()
