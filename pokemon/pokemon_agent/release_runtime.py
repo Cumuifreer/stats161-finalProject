@@ -8,7 +8,7 @@ import json
 import os
 import sys
 
-from . import draft_llm, preview_llm, wide85
+from . import draft_llm, guards, preview_llm, wide85
 from .action_scout85 import ActionScout85
 from .battle_league import configure_torch
 from .combination_space import CardSpace
@@ -79,6 +79,9 @@ def make_candidate(stack, assets):
     candidate.battle = ForecastReplies80(profiles, worker, learned=learned, proxy=proxy, lineup_model=lineup,
                                         reply_scout=reply_scout, scout=scout, **(BASE | {"move_budget": 4.6}))
     candidate.planning_counts = candidate.battle.counts
+    # v14: optional extra rollout seeds (POKEMON_SEEDS); a no-op when the variable is unset.
+    planner = candidate.battle
+    stack.enter_context(patch.object(planner, "_score", guards.SeedScorer(planner._score, planner.counts)))
     stack.enter_context(patch.object(wide85.WideSearch85, "_plan", archived_plan(assets / "planner/wide85.py")))
     return candidate, indexed
 

@@ -515,3 +515,79 @@ def test_no_trick_room_while_our_tailwind_is_up():
     assert speed_move_wanted(dec) == "trickroom"
     dec.observation["side_conditions"] = ["tailwind"]
     assert speed_move_wanted(dec) is None
+
+
+def test_seed_targets_parse(monkeypatch):
+    monkeypatch.delenv("POKEMON_SEEDS", raising=False)
+    assert guards.seed_targets() is None
+    monkeypatch.setenv("POKEMON_SEEDS", "3,6")
+    assert guards.seed_targets() == (3, 6)
+    monkeypatch.setenv("POKEMON_SEEDS", "4")
+    assert guards.seed_targets() == (4, 4)
+    monkeypatch.setenv("POKEMON_SEEDS", "99,0")
+    assert guards.seed_targets() == (guards.SEEDS_MAX, 1)
+    monkeypatch.setenv("POKEMON_SEEDS", "x")
+    assert guards.seed_targets() is None
+
+
+def test_more_seeds_keeps_originals_and_is_deterministic():
+    base = [[1, 2, 3, 4], [5, 6, 7, 8]]
+    grown = guards.more_seeds(base, 5)
+    assert grown[:2] == base and len(grown) == 5 and grown == guards.more_seeds(base, 5)
+    assert guards.more_seeds(base, 1) == base
+
+
+def _recorder(calls, fail_when=None):
+    def score(world, seat, actions, seeds, deadline, depth):
+        calls.append((len(actions), len(seeds), depth))
+        if fail_when is not None and len(seeds) >= fail_when:
+            return None
+        return [0.0] * len(actions)
+    return score
+
+
+def test_seed_scorer_unset_is_a_pure_passthrough(monkeypatch):
+    from collections import Counter
+    from time import perf_counter
+    monkeypatch.delenv("POKEMON_SEEDS", raising=False)
+    calls = []
+    scorer = guards.SeedScorer(_recorder(calls), Counter())
+    world = (0, ["r1", "r2"], [.5, .5])
+    for _ in range(3):
+        scorer(world, "p1", ["a", "b"], [[1, 2, 3, 4]] * 2, perf_counter() + 5, 2)
+    assert calls == [(2, 2, 2)] * 3
+
+
+def test_seed_scorer_expands_after_measuring(monkeypatch):
+    from collections import Counter
+    from time import perf_counter
+    monkeypatch.setenv("POKEMON_SEEDS", "3,6")
+    calls, counts = [], Counter()
+    scorer = guards.SeedScorer(_recorder(calls), counts)
+    world = (0, ["r1", "r2"], [.5, .5])
+    two = [[1, 2, 3, 4], [5, 6, 7, 8]]
+    scorer(world, "p1", ["a"] * 5, two, perf_counter() + 5, 2)       # first call only measures
+    scorer(world, "p1", ["a"] * 5, two, perf_counter() + 5, 2)
+    scorer(world, "p1", ["a"] * 9, [[1, 2, 3, 4]], perf_counter() + 5, 1)   # refine: measure
+    scorer(world, "p1", ["a"] * 9, [[1, 2, 3, 4]], perf_counter() + 5, 1)
+    scorer(world, "p1", ["a"] * 49, [[1, 2, 3, 4]], perf_counter() + 5, 1)  # wide screen: untouched
+    scorer(world, "p1", ["a"] * 49, [[1, 2, 3, 4]], perf_counter() + 5, 1)
+    assert [c[1] for c in calls] == [2, 6, 1, 3, 1, 1]
+    assert counts["seeds_expanded"] == 2
+
+
+def test_seed_scorer_respects_deadline_and_retries(monkeypatch):
+    from collections import Counter
+    from time import perf_counter
+    monkeypatch.setenv("POKEMON_SEEDS", "3,6")
+    calls, counts = [], Counter()
+    scorer = guards.SeedScorer(_recorder(calls), counts)
+    world = (0, ["r1"], [1.0])
+    scorer.per_branch[2] = 10.0                                       # pretend branches are very slow
+    scorer(world, "p1", ["a"] * 5, [[1, 2, 3, 4]] * 2, perf_counter() + 5, 2)
+    assert calls[-1][1] == 2                                          # nothing fits: keep the shipped seeds
+    calls.clear()
+    failing = guards.SeedScorer(_recorder(calls, fail_when=3), counts)
+    failing.per_branch[2] = 1e-6
+    assert failing(world, "p1", ["a"] * 5, [[1, 2, 3, 4]] * 2, perf_counter() + 5, 2) == [0.0] * 5
+    assert [c[1] for c in calls] == [6, 2] and counts["seeds_retry"] == 1

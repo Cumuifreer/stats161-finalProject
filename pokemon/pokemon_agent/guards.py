@@ -7,7 +7,9 @@ the decision stream and rejects or annotates such actions. It has no heavy depen
 """
 
 import os
+from random import Random
 from statistics import fmean
+from time import perf_counter
 
 # Moves that only work on the user's first turn after entering the field.
 FIRST_TURN_ONLY = frozenset({"fakeout", "firstimpression", "matblock"})
@@ -297,6 +299,85 @@ def search_budget(decision, default):
     affordable = (bank - BANK_RESERVE) / BANK_TURNS
     # Never go below the shipped default unless that default itself was larger than asked.
     return max(min(wanted, affordable), min(default, wanted))
+
+
+# ---------------------------------------------------------------------------
+# v14: more rollout seeds per scored option
+# ---------------------------------------------------------------------------
+# The planner scores each option with very few random rollouts: one seed when refining the
+# shortlist and two when confirming the finalists. It usually finishes in ~1.5 s, so extra
+# search time alone changes nothing. POKEMON_SEEDS="3,6" asks for 3 seeds in depth-1 refine
+# calls and 6 in depth-2 confirmation calls. Unset keeps the shipped behaviour exactly.
+SEEDS_ENV = "POKEMON_SEEDS"
+SEEDS_MAX = 8
+SEED_SHARE = 0.35     # one scoring call may use at most this share of the time left
+SCREEN_LIMIT = 16     # depth-1 calls over more options (the 49-option wide screen) keep their seeds
+
+
+def seed_targets():
+    """(depth-1 seeds, depth-2 seeds) from POKEMON_SEEDS, or None when unset or invalid."""
+    raw = os.environ.get(SEEDS_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        parts = [int(part) for part in raw.split(",")]
+    except ValueError:
+        return None
+    if len(parts) == 1:
+        parts *= 2
+    if len(parts) != 2:
+        return None
+    return tuple(min(max(part, 1), SEEDS_MAX) for part in parts)
+
+
+def more_seeds(seeds, total):
+    """Keep the planner's own seeds first and append deterministic extra ones up to `total`."""
+    seeds = list(seeds)
+    if total <= len(seeds):
+        return seeds
+    rng = Random(str(seeds))
+    return seeds + [[rng.randrange(65536) for _ in range(4)] for _ in range(total - len(seeds))]
+
+
+class SeedScorer:
+    """Wrap planner._score: add rollout seeds only when the measured cost fits the deadline."""
+
+    def __init__(self, original, counts):
+        self.original = original
+        self.counts = counts
+        self.per_branch = {}   # depth -> measured seconds per (action, reply, seed) branch
+
+    def wanted(self, depth, actions, seeds):
+        targets = seed_targets()
+        if targets is None or (depth == 1 and actions > SCREEN_LIMIT):
+            return seeds
+        return max(seeds, targets[0] if depth == 1 else targets[1])
+
+    def __call__(self, world, seat, actions, seeds, deadline, depth):
+        base = len(seeds)
+        replies = max(1, len(world[1]))
+        total = self.wanted(depth, len(actions), base)
+        if total > base:
+            cost = self.per_branch.get(depth)
+            if cost is None:
+                total = base   # measure one ordinary call first
+            else:
+                fits = int(SEED_SHARE * (deadline - perf_counter()) / (cost * len(actions) * replies))
+                total = max(base, min(total, fits))
+        used = more_seeds(seeds, total)
+        started = perf_counter()
+        values = self.original(world, seat, actions, used, deadline, depth)
+        elapsed = perf_counter() - started
+        if values is None and total > base and perf_counter() + .15 < deadline:
+            self.counts["seeds_retry"] += 1
+            return self.original(world, seat, actions, list(seeds), deadline, depth)
+        if values is not None:
+            branch = elapsed / (len(actions) * replies * len(used))
+            previous = self.per_branch.get(depth)
+            self.per_branch[depth] = branch if previous is None else .5 * previous + .5 * branch
+            if total > base:
+                self.counts["seeds_expanded"] += 1
+        return values
 
 
 WORLDS_ENV = "POKEMON_WORLDS"
