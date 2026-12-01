@@ -505,3 +505,13 @@ def test_forced_speed_replaces_setter_slot_only(monkeypatch):
     assert guards.forced_speed(attack, dec, tracker) is None          # setter too low to spend a turn
     monkeypatch.setenv("POKEMON_SPEED_ADVICE", "force")
     assert guards.speed_mode() == "force" and guards.speed_advice_enabled()
+
+
+def test_no_trick_room_while_our_tailwind_is_up():
+    dec = SimpleNamespace(observation={"active": [{"species": "ironhands"}, {"species": "porygon2"}],
+                                       "opponents": [{"species": "sylveon"}, {"species": "rillaboom"}],
+                                       "side_conditions": [], "fields": []},
+                          move_info=[{"wildcharge": {"base_power": 90}}, {"trickroom": {"base_power": 0}}])
+    assert speed_move_wanted(dec) == "trickroom"
+    dec.observation["side_conditions"] = ["tailwind"]
+    assert speed_move_wanted(dec) is None

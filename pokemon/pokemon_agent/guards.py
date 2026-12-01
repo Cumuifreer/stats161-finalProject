@@ -617,7 +617,8 @@ def speed_move_wanted(decision):
                     for _, m in ours for f in foes)
         if flips:
             return "tailwind"
-    if any("trickroom" in m for m in moves.values()) and "trickroom" not in _conditions(obs.get("fields")):
+    if (any("trickroom" in m for m in moves.values()) and "trickroom" not in _conditions(obs.get("fields"))
+            and "tailwind" not in _conditions(obs.get("side_conditions"))):  # our Tailwind would fight Trick Room
         mine = sum(_speed(m) for _, m in ours) / len(ours)
         theirs = sum(_speed(f) for f in foes) / len(foes)
         if theirs > 1.3 * mine:
