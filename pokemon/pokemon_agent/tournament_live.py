@@ -5,13 +5,17 @@ import json
 import re
 from time import monotonic
 
+from .chatgpt_oauth import MODEL as GPT
 from .game import BATTLE, DRAFT, PREVIEW, Decision
+from .live import match_tag
 from .release_assets import PROJECT
 from .release_live import LIMITS, FullReleaseAgent
+from .research_ai85.providers import FLASH, JEV
 
 
 DEFAULT_RESUME_DIR = PROJECT / "captures/console/tournament-recovery"
 LINEUP_FIELDS = ("preview", "selected", "metadata")
+RECOVERY_LIMITS = LIMITS | {GPT: LIMITS[FLASH]}
 
 
 class FullTournamentAgent(FullReleaseAgent):
@@ -21,6 +25,7 @@ class FullTournamentAgent(FullReleaseAgent):
         self.checkpoint = None
         self.receipts = None
         self.confirmed_preview = {}
+        self.saved_limits = {}
         self.pending = None
 
     def _restore_seat(self, context):
@@ -37,9 +42,9 @@ class FullTournamentAgent(FullReleaseAgent):
         try:
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             history, limits = saved["history"], saved["limits"]
-            if not isinstance(history, dict) or not isinstance(limits, dict) or set(limits) != set(LIMITS):
+            if not isinstance(history, dict) or not isinstance(limits, dict) or JEV not in limits or len(limits) < 2:
                 raise ValueError("Invalid recovery checkpoint")
-            if any(type(n) is not int or not 0 <= n <= LIMITS[k] for k, n in limits.items()):
+            if any(type(n) is not int or not 0 <= n <= RECOVERY_LIMITS[k] for k, n in limits.items()):
                 raise ValueError("Invalid model request limits")
             confirmed = {}
             if "preview" in history:
@@ -52,7 +57,8 @@ class FullTournamentAgent(FullReleaseAgent):
                 raise ValueError("Invalid Draft checkpoint")
             self.history = history
             self.confirmed_preview = confirmed
-            self.limits = limits
+            self.saved_limits = limits
+            self.limits.update({model: limits[model] for model in self.limits.keys() & limits.keys()})
             print(f"Tournament recovery loaded for seat {key[:8]}", flush=True)
         except FileNotFoundError:
             pass
@@ -66,7 +72,7 @@ class FullTournamentAgent(FullReleaseAgent):
         try:
             self.resume_dir.mkdir(parents=True, exist_ok=True)
             pending = self.checkpoint.with_suffix(".tmp")
-            pending.write_text(json.dumps({"history": history, "limits": self.limits}), encoding="utf-8")
+            pending.write_text(json.dumps({"history": history, "limits": self.saved_limits | self.limits}), encoding="utf-8")
             pending.replace(self.checkpoint)
         except OSError:
             print("Tournament recovery checkpoint could not be saved", flush=True)
@@ -106,7 +112,8 @@ class FullTournamentAgent(FullReleaseAgent):
             else:
                 self._discard_unconfirmed_lineup()
         if self.receipts:
-            row.update(accepted=accepted, elapsed_ms=round((monotonic() - row.pop("started")) * 1000, 2))
+            row.update(match=match_tag(context), seat=f"p{context.seat_position + 1}" if context.seat_position in (0, 1) else None,
+                       accepted=accepted, elapsed_ms=round((monotonic() - row.pop("started")) * 1000, 2))
             if isinstance(error, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,48}", error):
                 row["error_code"] = error
             try:

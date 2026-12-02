@@ -11,6 +11,8 @@ import sys
 from . import wide85
 from .action_scout85 import ActionScout85
 from .battle_league import configure_torch
+from .battle_validity import spent_fake_out_slots
+from .chatgpt_oauth import MODEL as GPT
 from .combination_space import CardSpace
 from .deep_opening85 import DeepLeadPrior
 from .draft_coverage import Coverage
@@ -90,8 +92,10 @@ class Runtime:
         self.services = {}
         self.preview = None
         self.selected = None
+        self.battle_model = FLASH
 
-    def restore(self, state, limits):
+    def restore(self, state, limits, *, battle_model=FLASH):
+        self.battle_model = battle_model
         draft, preview, selected, metadata = (state.get(key) for key in ("draft", "preview", "selected", "metadata"))
         prior = self.candidate.preview.lead_prior
         if draft:
@@ -101,15 +105,22 @@ class Runtime:
             self.candidate.battle.observe_preview(self.preview, selected)
             self.candidate.battle.opening_forecast = (metadata or {}).get("forecast", ())
             self.candidate.battle.observe_style((metadata or {}).get("agreement"))
-        for model in (JEV, FLASH):
+        for model in (JEV, battle_model):
             if limits[model]:
-                service = Service(model, os.environ[KEY_NAMES[model]], limits[model])
+                if model == GPT:
+                    from .chatgpt_adviser import ChatGPTAdviser
+
+                    service = ChatGPTAdviser(limits[model])
+                else:
+                    service = Service(model, os.environ[KEY_NAMES[model]], limits[model])
                 self.stack.callback(service.close)
                 self.services[model] = service
         if JEV in self.services:
             self.stack.enter_context(observe_opposition(self.services[JEV], prior, self.candidate.preview.counts))
-        if FLASH in self.services:
-            for review in review_battle(self.services[FLASH], self.candidate.battle, last_turn=None):
+        if battle_model in self.services:
+            counter = "chatgpt_chosen_change" if battle_model == GPT else "deepseek_chosen_change"
+            for review in review_battle(self.services[battle_model], self.candidate.battle, last_turn=None,
+                                        change_counter=counter):
                 self.stack.enter_context(review)
 
     def choose(self, decision, raw, templates, seat):
@@ -118,7 +129,12 @@ class Runtime:
         searched = planner.counts["searched"]
         metadata = None
         if decision.phase == BATTLE:
+            previous = planner.counts.copy()
             evidence = battle_evidence(raw, templates, seat, self.preview, self.selected, self.indexed)
+            slots = spent_fake_out_slots(decision, seat, (evidence or {}).get("events", ()))
+            planner.decision_path = {"review": "not requested", "spent_fake_out_slots": slots}
+            if self.battle_model != FLASH:
+                planner.decision_path["review_model"] = self.battle_model
             action = self.candidate.choose_with_public_history(decision, seat, evidence)
             ran = planner.counts["searched"] > searched
             source = "showdown" if ran else "joint"
@@ -136,8 +152,30 @@ class Runtime:
             source += "+" + "+".join(accepted)
         counts = {"battle": dict(planner.counts), "preview": dict(self.candidate.preview.counts),
                   "draft": dict(self.candidate.draft.counts)}
-        return {"action": decision.validate(action), "source": source, "api": records, "metadata": metadata,
-                "counts": counts}
+        output = {"action": decision.validate(action), "source": source, "api": records, "metadata": metadata,
+                  "counts": counts}
+        if decision.phase == BATTLE:
+            planner.decision_path.setdefault("search_action", action)
+            delta = planner.counts - previous
+            if not ran:
+                if len(decision.actions) == 1:
+                    planner.decision_path["search_reason"] = "only legal action"
+                elif evidence and evidence["force_switch"]:
+                    planner.decision_path["search_reason"] = "forced replacement"
+                elif evidence is None:
+                    planner.decision_path["search_reason"] = "missing public evidence"
+                elif delta["clock_fallback"]:
+                    planner.decision_path["search_reason"] = "insufficient search time"
+                elif delta["no_completed_world"]:
+                    planner.decision_path["search_reason"] = "no completed search world"
+            output["decision_path"] = planner.decision_path
+            output["battle_notes"] = {name: count for name, count in delta.items()
+                                      if name.startswith(("prepare_", "evaluate_")) or name in (
+                                          "legal_mask_mismatch", "no_completed_world", "wide_screen_failed",
+                                          "confirmation_fallback", "empty_rebuilt_menu")}
+            if evidence is None:
+                output["battle_notes"]["missing_public_evidence"] = 1
+        return output
 
 
 def main():
@@ -149,7 +187,7 @@ def main():
             try:
                 request = json.loads(line)
                 if "restore" in request:
-                    runtime.restore(request["restore"], request["limits"])
+                    runtime.restore(request["restore"], request["limits"], battle_model=request.get("battle_model", FLASH))
                 decision = Decision.from_snapshot(request["decision"])
                 output = runtime.choose(decision, request.get("raw", {}), request.get("templates", []), request["seat"])
             except Exception as error:

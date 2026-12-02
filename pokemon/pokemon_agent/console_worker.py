@@ -8,6 +8,7 @@ import signal
 from time import monotonic
 
 from .game import GAME_TYPE
+from .chatgpt_oauth import MODEL as GPT
 from .live import LiveAgent, create_agent, create_llm_agent
 from .testing_live import CONTROL_URL, TestingAgent, WEIGHT_SHA256, _testing
 
@@ -74,20 +75,30 @@ def measured_deepseek():
     return TestingOnly(policy)
 
 
-def full():
+def full(*, battle_model=None):
     from .release_live import FullTestingAgent
 
-    agent = FullTestingAgent()
-    event("model", label="Full champion release", state="starting")
+    agent = FullTestingAgent(battle_model=battle_model) if battle_model else FullTestingAgent()
+    label = f"Champion search + {GPT} (ChatGPT OAuth)" if battle_model == GPT else "Full champion release"
+    event("model", label=label, state="starting")
     return agent
 
 
-def tournament():
+def gpt():
+    return full(battle_model=GPT)
+
+
+def tournament(*, battle_model=None):
     from .tournament_live import FullTournamentAgent
 
-    agent = FullTournamentAgent()
-    event("model", label="Full champion release", state="starting Tournament worker")
+    agent = FullTournamentAgent(battle_model=battle_model) if battle_model else FullTournamentAgent()
+    label = f"Champion search + {GPT} (ChatGPT OAuth)" if battle_model == GPT else "Full champion release"
+    event("model", label=label, state="starting Tournament worker")
     return agent
+
+
+def tournament_gpt():
+    return tournament(battle_model=GPT)
 
 
 def _assignment_matches(assignment, *, formal, match_id):
@@ -100,7 +111,7 @@ def _assignment_matches(assignment, *, formal, match_id):
 
 
 VARIANTS = {"full": "full", "frozen": "frozen", "heuristic": "heuristic", "flash": "measured_deepseek",
-            "pro": "measured_deepseek"}
+            "pro": "measured_deepseek", "gpt": "gpt"}
 
 
 def main(argv=None):
@@ -110,24 +121,32 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--variant", choices=VARIANTS, help="Run the selected Testing agent")
     mode.add_argument("--tournament", action="store_true", help="Play assigned Pokémon Tournament games with the full release")
+    parser.add_argument("--chatgpt", action="store_true", help="Use ChatGPT OAuth for Tournament Battle advice")
     parser.add_argument("--match-id", help="Limit Testing to one match")
     parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[1] / ".env")
     parser.add_argument("--check", action="store_true", help="Check the local full engine without contacting the platform")
     args = parser.parse_args(argv)
     if args.tournament and args.match_id is not None:
         parser.error("--match-id is only for Testing")
+    if args.chatgpt and not args.tournament:
+        parser.error("Use --chatgpt with --tournament, or --variant gpt for Testing")
+    chatgpt = args.chatgpt or args.variant == "gpt"
     load_dotenv(args.env_file)
     if args.tournament and not os.getenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "").strip():
         parser.error("Configure ALTRUAGENT_OFFICIAL_AGENT_KEY")
-    if args.tournament or args.variant == "full":
+    if args.tournament or args.variant in ("full", "gpt"):
         from .release_live import preflight
 
         try:
-            preflight()
+            if chatgpt:
+                preflight(battle_model=GPT)
+            else:
+                preflight()
         except (OSError, RuntimeError, ValueError) as error:
             parser.error(str(error))
         if args.check:
-            event("model", label="Full champion release", state="local preflight passed")
+            label = f"{GPT} (ChatGPT OAuth)" if chatgpt else "Full champion release"
+            event("model", label=label, state="local preflight passed")
             return
     elif args.check:
         parser.error("--check is available for the full release")
@@ -148,10 +167,12 @@ def main(argv=None):
                     if _assignment_matches(assignment, formal=args.tournament, match_id=args.match_id)]
 
     kind = TOURNAMENT if args.tournament else TESTING
-    factory = "tournament" if args.tournament else VARIANTS[args.variant]
     if args.tournament:
+        factory = "tournament_gpt" if chatgpt else "tournament"
         # The Starter's seat subprocess reads its control URL from the environment.
         os.environ["ALTRUAGENT_CONTROL_URL"] = CONTROL_URL
+    else:
+        factory = VARIANTS[args.variant]
 
     if hasattr(signal,"SIGBREAK"):
         signal.signal(signal.SIGBREAK,signal.default_int_handler)

@@ -144,6 +144,9 @@ class Search85(PublicPlanner):
         if {_key(action) for action in states[seat].actions} != expected:
             self.counts["legal_mask_mismatch"] += 1
             return None
+        if sleep := answer.get("sleep"):
+            if (path := getattr(self, "decision_path", None)) is not None:
+                path.setdefault("sleep_worlds", []).append({"world": world_id, "status": sleep})
         enemy = states[foe]
         replies, weights = self._replies(enemy, seat, foe, evidence)
         distributions = {"neutral": action_mass(replies, weights)}

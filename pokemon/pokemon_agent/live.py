@@ -8,8 +8,9 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-from .game import DRAFT, GAME_TYPE, make_decision
+from .game import BATTLE, DRAFT, GAME_TYPE, PREVIEW, make_decision
 from .policy import heuristic
+from .release_evidence import own_seat, public_protocol
 
 
 def _remaining(phase: str, observation: dict) -> float | None:
@@ -25,10 +26,16 @@ def _remaining(phase: str, observation: dict) -> float | None:
     return float(seconds) if isinstance(seconds, (int, float)) else None
 
 
+def match_tag(context):
+    session_id = getattr(context, "session_id", None)
+    return blake2s(session_id.encode(), digest_size=12).hexdigest() if session_id else None
+
+
 class LiveAgent:
     def __init__(self, policy):
         self.policy = policy
         self.capture = None
+        self.capture_cursor = {}
         if directory := os.environ.get("POKEMON_CAPTURE_DIR"):
             folder = Path(directory)
             folder.mkdir(parents=True, exist_ok=True)
@@ -61,8 +68,24 @@ class LiveAgent:
                 "source": getattr(self, "source", getattr(self.policy, "source", "heuristic")),
                 "decision_ms": round((monotonic() - started) * 1000, 2),
             }
-            if session_id := getattr(context, "session_id", None):
-                record["match"] = blake2s(session_id.encode(), digest_size=12).hexdigest()
+            if match := match_tag(context):
+                record["match"] = match
+            record["seat"] = own_seat(raw, getattr(context, "seat_position", None))
+            details = getattr(self, "last", {})
+            record["api"] = details.get("api", [])
+            if state.phase == PREVIEW and details.get("metadata"):
+                record["forecast"] = details["metadata"]
+            if state.phase == BATTLE:
+                log = public_protocol(raw)
+                match = record.get("match")
+                cursor, last = self.capture_cursor.get(match, (0, None))
+                if cursor and (len(log) < cursor or log[cursor - 1] != last):
+                    cursor = 0
+                record["events"] = log[cursor:]
+                if log:
+                    self.capture_cursor[match] = len(log), log[-1]
+                record["battle_notes"] = details.get("battle_notes", {})
+                record["decision_path"] = details.get("decision_path")
             try:
                 with self.capture.open("a", encoding="utf-8") as output:
                     output.write(json.dumps(record) + "\n")

@@ -14,6 +14,7 @@ from time import monotonic
 import psutil
 
 from .game import BATTLE, DECISION_LIMIT, DRAFT, PREVIEW
+from .chatgpt_oauth import MODEL as GPT, Session
 from .live import LiveAgent
 from .policy import heuristic
 from .release_assets import PROJECT, asset_root, verify
@@ -91,7 +92,7 @@ class BoundedWorker:
 
 
 class FullReleaseAgent(LiveAgent):
-    def __init__(self, assets=None, *, worker_type=BoundedWorker):
+    def __init__(self, assets=None, *, worker_type=BoundedWorker, battle_model=FLASH):
         super().__init__(heuristic)
         self.assets = assets if assets is not None else check_assets()
         self.worker_type = worker_type
@@ -99,7 +100,8 @@ class FullReleaseAgent(LiveAgent):
         self.ready = False
         self.restore_next = True
         self.history = {}
-        self.limits = LIMITS.copy()
+        self.battle_model = battle_model
+        self.limits = {JEV: LIMITS[JEV], battle_model: LIMITS[FLASH]}
         self.last = {}
         atexit.register(self.close)
 
@@ -135,6 +137,8 @@ class FullReleaseAgent(LiveAgent):
                            "templates": templates, "seat": own_seat(raw, getattr(context, "seat_position", None))}
                 if self.restore_next:
                     request.update(restore=self.history.copy(), limits=self.limits.copy())
+                    if self.battle_model != FLASH:
+                        request["battle_model"] = self.battle_model
                 self.worker.requests.put(request)
                 self.last = self.worker.receive(deadline)
                 decision.validate(self.last["action"])
@@ -142,7 +146,7 @@ class FullReleaseAgent(LiveAgent):
         except (TimeoutError, OSError, RuntimeError, ValueError, KeyError) as error:
             interrupted = not self.restore_next or self.ready
             if interrupted and decision.phase in (PREVIEW, BATTLE):
-                model = JEV if decision.phase == PREVIEW else FLASH
+                model = JEV if decision.phase == PREVIEW else self.battle_model
                 self.limits[model] = max(0, self.limits[model] - 1)
             self._reset_worker()
             reason = "timeout" if isinstance(error, TimeoutError) else "worker_error"
@@ -150,7 +154,7 @@ class FullReleaseAgent(LiveAgent):
         for record in self.last.get("api", ()):
             model = record["model_requested"]
             self.limits[model] = max(0, self.limits[model] - 1)
-            if record["outcome"] in ("HTTP 401", "HTTP 402", "HTTP 403", "HTTP 429"):
+            if record["outcome"] in ("HTTP 401", "HTTP 402", "HTTP 403", "HTTP 429", "oauth_unavailable"):
                 self.limits[model] = 0
             if filename := os.environ.get("POKEMON_CONSOLE_USAGE_FILE"):
                 try:
@@ -177,8 +181,11 @@ class FullTestingAgent(FullReleaseAgent):
         return super().choose_action(state, context)
 
 
-def preflight():
-    missing = [KEY_NAMES[model] for model in LIMITS if not os.environ.get(KEY_NAMES[model], "").strip()]
+def preflight(*, battle_model=FLASH):
+    if battle_model == GPT:
+        Session().require_connection()
+    missing = [KEY_NAMES[model] for model in (JEV, battle_model)
+               if model in KEY_NAMES and not os.environ.get(KEY_NAMES[model], "").strip()]
     if missing:
         raise ValueError("Configure " + ", ".join(missing))
     worker = BoundedWorker(check_assets())

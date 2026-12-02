@@ -34,7 +34,7 @@ Both `--check` commands load the frozen engine locally without contacting the co
 | **Benchmark** | Run paired local games against public Quicksilver with native Jev. Both seats use paid model calls. |
 | **Live log** | Watch decisions, assignment events and model activity. Use the run folder for persistent logs. |
 
-Use **Stop** on the relevant tab or **Ctrl+Q** to stop and exit. See the [console runbook](TESTING_CONSOLE.md) for match-day steps, log files and recovery.
+Use **Battle adviser** in any of the three run tabs to choose DeepSeek Flash or ChatGPT OAuth. Use **Stop** on the relevant tab or **Ctrl+Q** to stop and exit. See the [console runbook](TESTING_CONSOLE.md) for sign-in, match-day steps, log files and recovery.
 
 ## Maintenance
 

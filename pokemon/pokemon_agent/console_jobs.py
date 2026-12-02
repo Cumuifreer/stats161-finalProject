@@ -15,15 +15,18 @@ from uuid import uuid4
 
 import psutil
 
+from .battle_log import log_lines
+from .chatgpt_oauth import MODEL as GPT
 from .paired_stats import exact_cluster_interval
 
 
 RELEASE_LABEL = "Full champion release (Jev + DeepSeek Flash)"
+GPT_LABEL = f"Champion search + {GPT} (ChatGPT OAuth)"
 QUICKSILVER_JEV = "quicksilver-jev-native"
 QUICKSILVER_JEV_LABEL = "Public Quicksilver + native Jev 1.14.0"
 TESTING = {"full": RELEASE_LABEL, "frozen": "Research: Frozen roster + Joint",
            "heuristic": "Baseline: Heuristic", "flash": "Baseline: DeepSeek Flash only",
-           "pro": "Baseline: DeepSeek Pro only"}
+           "pro": "Baseline: DeepSeek Pro only", "gpt": GPT_LABEL}
 BENCHMARK = {"full": RELEASE_LABEL, "joint": "Joint", "tactical": "Tactical",
              "champion": "Research: Frozen 82.23% offline baseline",
              "scout": "Research: Frozen baseline + recurrent scout"}
@@ -95,10 +98,10 @@ def _check_benchmark_inputs(pairs, seed):
         raise ValueError("Pairs must be 1–128 and seed 1–536870911")
 
 
-def release_benchmark_args(pairs, seed, folder):
+def release_benchmark_args(pairs, seed, folder, *, chatgpt=False):
     _check_benchmark_inputs(pairs, seed)
     return ["-m", "pokemon_agent.release_bench", "--seed", str(seed), "--pairs", str(pairs),
-            "--output", str(folder / "results")]
+            "--output", str(folder / "results"), *(["--chatgpt"] if chatgpt else [])]
 
 
 def benchmark_args(version, opponent, pairs, seed, folder, project, fixtures):
@@ -232,6 +235,7 @@ class Telemetry:
         self.benchmark = None
         self.release_summary = {}
         self.batch_usage = batch_usage
+        self.battle_turns = {}
 
     def tail(self,path):
         try:
@@ -252,11 +256,14 @@ class Telemetry:
 
     def usage(self,event):
         model=event.get("model_requested")
-        if model not in RATES:
+        if (model not in RATES and model != GPT) or event.get("replayed"):
             return
         combined=self.providers.setdefault(model,{"attempts":0,"metered":0,"success":0,"usd":0.0,"estimated":0.0})
         combined["attempts"]+=1
         combined["success"]+=event.get("outcome")=="response"
+        if model == GPT:
+            combined["metered"] += "output" in event
+            return
         try:
             numbers=[int(event[key]) for key in ("input_hit","input_miss","output")]
             price=sum(count*rate for count,rate in zip(numbers,RATES[model],strict=True))/1e6
@@ -280,10 +287,21 @@ class Telemetry:
                     yield from self._games(item)
 
     def poll(self,folder):
+        display = []
+
+        def show(path, row):
+            match = str(row.get("match") or path.stem)
+            if "/" not in match:
+                match = match[:8]
+            lines, turn = log_lines(row, match, self.battle_turns.get(path))
+            self.battle_turns[path] = turn
+            display.extend(lines)
+
         for entry in self.tail(folder/"api-usage.jsonl"):
             self.usage(entry)
         for path in (folder/"decisions").rglob("*.jsonl"):
             for row in self.tail(path):
+                show(path, row)
                 decision=row.get("decision") or {}
                 position=row.get("seat",path.stem[:8])
                 phase=row.get("decision_phase") or decision.get("phase")
@@ -294,6 +312,9 @@ class Telemetry:
                         source = f"{source} · {row.get('error_code') or 'submission rejected'}"
                     self.sites.pop(str(position), None)
                     self.sites[str(position)]=(phase,turn,source,row.get("elapsed_ms",row.get("decision_ms")))
+        for path in (folder/"results"/"battle").glob("*.jsonl"):
+            for row in self.tail(path):
+                show(path, row)
         for path in (*((folder/"results"/"batches").glob("*.json")), *((folder/"results"/"matches").glob("batch-*.json"))):
             if path in self.seen_batches:
                 continue
@@ -308,6 +329,7 @@ class Telemetry:
                     for field in ("opponent_api","candidate_api","tactical_advice_api","strategy_api"):
                         for event in game.get(field,[]):
                             self.usage(event)
+        return display
 
     def finish_benchmark(self, folder):
         if self.benchmark is not None:

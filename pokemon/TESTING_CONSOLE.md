@@ -8,10 +8,24 @@ Open **Testing** and click **Start Testing**. Create or join the game in the Tes
 
 The status area shows the active phase, decision source and elapsed time. Click **Stop** at the end to shut down the Testing runner.
 
+## ChatGPT OAuth Battle adviser
+
+From the project's activated Python environment, install the optional OAuth dependencies and authorize Pokémon Agent in the browser.
+
+```sh
+python -m pip install -e '.[chatgpt]'
+python -m pokemon_agent.chatgpt_oauth login
+python -m pokemon_agent.testing_console
+```
+
+Choose **gpt-6.2-sol · ChatGPT OAuth** under **Battle adviser** in Testing, Tournament, or Benchmark. The existing Showdown search presents the same legal finalists to GPT. If GPT times out or returns an unusable action, the adviser keeps the search choice. GPT requests use eligible ChatGPT plan usage. Jev still uses the TypeSafe key for Preview and the Benchmark opponent. Testing and Tournament also use the Official Agent key. All three tabs default to the frozen champion with DeepSeek Flash.
+
+For a local preflight, run `python -m pokemon_agent.console_worker --variant gpt --check` for Testing or `python -m pokemon_agent.console_worker --tournament --chatgpt --check` for Tournament. To run the GPT Benchmark from the CLI, add `--chatgpt` to `python -m pokemon_agent.release_bench`. The Live log shows GPT participation and changed actions. Check the run's `api-usage.jsonl` for latency and outcomes, and [ChatGPT Usage](https://chatgpt.com/settings/usage) for plan consumption and credit settings.
+
 ## Tournament day
 
 1. Check registration and Self Hosted setup on the official dashboard. Run `python -m pokemon_agent.console_worker --tournament --check` locally.
-2. Stop any Testing or Tournament runner using the same Official Agent Key. Open the **Tournament** tab, click **Start Tournament**, then confirm **Connect**. The runner starts discovery only after confirmation.
+2. Stop any Testing or Tournament runner using the same Official Agent Key. Open the **Tournament** tab, select a **Battle adviser**, and click **Start Tournament**. The confirmation shows the selected adviser. The runner starts discovery after you confirm **Connect**.
 3. Keep the Mac and runner online between rounds. The Starter discovers assigned Pokémon seats, renews the lease and waits for the next assignment after each game. Watch **Live log** for the assignment, connection deadline and result.
 4. Click **Stop Tournament** after your last game or press **Ctrl+Q** to stop and exit. To reconnect, reopen the tab and confirm **Connect** again. The Starter can resume seats still assigned to you. Platform clocks continue while the local runner is stopped.
 
@@ -28,7 +42,7 @@ POKEMON_CAPTURE_DIR="$run_dir/decisions" POKEMON_CONSOLE_USAGE_FILE="$run_dir/ap
 
 ## Benchmark
 
-The console pairs the full champion with public Quicksilver + native Jev 1.14.0. One card-pool pair runs two games with seats swapped. Leave the seed blank to draw a fresh one. Results include phase latency, timeouts, bank forfeits and model activity. The historical fingerprint index and local registrations prevent previously used pools from being reused. Both seats call paid APIs.
+The console pairs the full champion with public Quicksilver + native Jev 1.14.0. One card-pool pair runs two games with seats swapped. Leave the seed blank to draw a fresh one. Results include phase latency, timeouts, bank forfeits and model activity. The historical fingerprint index and local registrations prevent previously used pools from being reused. The default benchmark uses Jev and DeepSeek API calls.
 
 ## Logs
 
@@ -41,5 +55,8 @@ The console displays each run directory under `captures/console/`.
 | `decisions/receipts/*.jsonl` | Tournament submission verdict, version and elapsed time through the receipt |
 | `api-usage.jsonl` | Provider calls, outcomes and returned usage |
 | `results/` | Benchmark registration, paired games and summary |
+| `results/battle/*.jsonl` | Both seats' Benchmark choices, public battle events and final result |
+
+Live log shows the active Pokémon with HP bars, status and stat changes. It displays the search choice separately from the selected action and reports the selected adviser’s verdict. It distinguishes forced replacements, single legal actions, skipped searches and choices submitted after a timeout. A spent Fake Out or an inferred sleep-counter range appears beneath the choice. Turn results include critical hits, multihit counts and any HP change source named in the public log. Enter the match tag shown in brackets to filter concurrent games. Clear the filter to restore recent rows. Testing and Tournament receive board and event updates with the next decision. The Starter reports the final result. A final turn can resolve without another board update. Benchmark captures the complete local transcript.
 
 Fallbacks appear as `clock_fallback`, `timeout_fallback` or `worker_error_fallback`. Tournament recovery state is stored in `captures/console/tournament-recovery/`, including an acknowledged Preview lineup and the remaining request budget. **Ctrl+L** clears the on-screen view. The files remain available.

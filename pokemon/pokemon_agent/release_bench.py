@@ -16,6 +16,7 @@ from time import perf_counter
 from altruagent import DecisionContext
 
 from .__main__ import _paired_win_ci, _percentile
+from .chatgpt_oauth import MODEL as GPT, Session
 from .draft_last_pick import other, sample_game
 from .draft_league import pools_for, read
 from .game import BATTLE, BATTLE_BANK, DECISION_LIMIT, DRAFT, GAME_TYPE, PREVIEW
@@ -30,7 +31,7 @@ from .sim import SEATS, Showdown, _draft, fingerprint, play_battle
 
 OPPONENT = "quicksilver-jev-native"
 DEFAULT_WORKERS = 6
-FATAL_API = {"HTTP 401", "HTTP 402", "HTTP 403", "HTTP 429"}
+FATAL_API = {"HTTP 401", "HTTP 402", "HTTP 403", "HTTP 429", "oauth_unavailable"}
 
 
 class ReleaseSeat:
@@ -82,7 +83,7 @@ class ReleaseSeat:
         return action
 
 
-def play(engine, assets, translator, cards, root, actor):
+def play(engine, assets, translator, cards, root, actor, *, trace_path=None, battle_model=FLASH):
     pool, first, battle_seed = sample_game(cards, root)
     opponent_seat = other(actor)
     ace = assets / "fixtures/ace-trainer"
@@ -92,8 +93,26 @@ def play(engine, assets, translator, cards, root, actor):
     events = {seat: Counter() for seat in SEATS}
     sources = Counter()
     timeout_rng = Random(f"strength-v1/{root}/clock")
-    agent = FullTestingAgent(assets)
+    agent = FullTestingAgent(assets, battle_model=battle_model)
+    if trace_path:
+        agent.capture = None  # The benchmark records both seats and final battle events itself.
+    cursor = 0
+
+    def record(kind, **fields):
+        with trace_path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(kind=kind, match=f"{root}/{actor}", **fields)) + "\n")
+
+    def observe(reply):
+        nonlocal cursor
+        log = reply["protocol_log"]
+        if len(log) > cursor:
+            record("events", events=log[cursor:])
+            cursor = len(log)
+
     try:
+        if trace_path:
+            trace_path.unlink(missing_ok=True)
+            record("start", actor=actor, first=first, battle_seed=battle_seed, pool=[card["card_id"] for card in pool])
         with QuicksilverOpponent(quicksilver, ace, jev=(JEV, 64)) as foe:
             foe.setup(root, opponent_seat, first)
             release = ReleaseSeat(agent, translator, root, actor)
@@ -101,6 +120,7 @@ def play(engine, assets, translator, cards, root, actor):
 
             def choose(seat, decision, view=None):
                 phase = decision.phase
+                api_offset = len(foe.api_records)
                 left = min(DECISION_LIMIT[phase], banks[seat]) if phase == BATTLE else DECISION_LIMIT[phase]
                 decision = replace(decision, seconds_left=left, bank_seconds_left=banks[seat] if phase == BATTLE else None)
                 started = perf_counter()
@@ -111,19 +131,32 @@ def play(engine, assets, translator, cards, root, actor):
                     action = foe.choose(decision, view) if phase == BATTLE else foe.choose_setup(decision)
                 elapsed = perf_counter() - started
                 action = decision.validate(action)
+                played = action
+                anomaly = None
                 clocks[seat][phase].append(round(elapsed * 1000, 3))
                 if phase == BATTLE:
                     banks[seat] -= min(left, elapsed)
                     if banks[seat] <= 0:
                         events[seat]["bank_forfeit"] += 1
-                        return None
-                if elapsed >= left:
+                        played, anomaly = None, "bank_forfeit"
+                if anomaly is None and elapsed >= left:
                     events[seat][f"{phase}_timeout"] += 1
-                    return timeout_rng.choice(decision.actions)
-                return action
+                    played, anomaly = timeout_rng.choice(decision.actions), "timeout"
+                if trace_path:
+                    last = agent.last if seat == actor else {"source": OPPONENT, "api": foe.api_records[api_offset:]}
+                    observation = {"phase": phase, "observation": decision.observation}
+                    record("decision", seat=seat, decision=observation, action=played, proposed=action if played != action else None,
+                           anomaly=anomaly, source=last["source"], decision_ms=round(elapsed * 1000, 3),
+                           api=last.get("api", []), battle_notes=last.get("battle_notes", {}),
+                           decision_path=last.get("decision_path"),
+                           forecast=agent.history.get("metadata") if phase == PREVIEW and seat == actor else None)
+                return played
 
             rosters = _draft(pool, first, choose)
-            winner = play_battle(engine, rosters, policies, root, battle_seed, choose)
+            winner = play_battle(engine, rosters, policies, root, battle_seed, choose,
+                                 observe=observe if trace_path else None)
+            if trace_path:
+                record("end", winner=winner)
             for seat in SEATS:
                 if len(clocks[seat][DRAFT]) != 6 or len(clocks[seat][PREVIEW]) != 1 or not clocks[seat][BATTLE]:
                     raise RuntimeError(f"Pool {root}, {seat}: incomplete phase coverage")
@@ -134,13 +167,15 @@ def play(engine, assets, translator, cards, root, actor):
         agent.close()
 
 
-def play_pair(assets, cards, seed):
+def play_pair(assets, cards, seed, trace_dir=None, *, battle_model=FLASH):
     translator = get_translator(assets / "fixtures/ace-trainer")
     with Showdown() as engine:
-        return [play(engine, assets, translator, cards, seed, seat) for seat in SEATS]
+        return [play(engine, assets, translator, cards, seed, seat,
+                     trace_path=trace_dir / f"{seed}-{seat}.jsonl" if trace_dir else None,
+                     battle_model=battle_model) for seat in SEATS]
 
 
-def report_pairs(pairs):
+def report_pairs(pairs, battle_model=FLASH):
     games = [game for pair in pairs for game in pair]
     pool_wins = [sum(game["actor"] == game["winner"] for game in pair) for pair in pairs]
     report = dict(pairs=len(pairs), games=len(games), wins=sum(pool_wins), draws=sum(g["winner"] is None for g in games),
@@ -161,7 +196,7 @@ def report_pairs(pairs):
             clock[phase] = dict(decisions=len(times), p95_ms=_percentile(times, .95), p99_ms=_percentile(times, .99))
         report[side + "_events"] = dict(sum((Counter(g["events"][seat]) for g, seat in zip(games, seats, strict=True)), Counter()))
         models = report[side + "_api"] = {}
-        for model in ((JEV, FLASH) if side == "candidate" else (JEV,)):
+        for model in ((JEV, battle_model) if side == "candidate" else (JEV,)):
             accepted_key = "accepted" if side == "candidate" else "eligible"
             records = [[call for call in g[side + "_api"] if call["model_requested"] == model] for g in games]
             calls = [call for row in records for call in row]
@@ -170,8 +205,13 @@ def report_pairs(pairs):
                 bool(call.get("changed") or call.get("reordered")) for call in accepted),
                 games_with_accepted=sum(any(call.get(accepted_key) for call in row) for row in records),
                 accepted_by_phase=dict(Counter(call["phase"] for call in accepted)),
-                outcomes=dict(Counter(call["outcome"] for call in calls)),
-                estimated_peak_usd=sum(call.get("peak_usd", 0.) for call in calls))
+                outcomes=dict(Counter(call["outcome"] for call in calls)))
+            if model == GPT:
+                models[model]["billing"] = "chatgpt_plan"
+                times = [call["seconds"] * 1000 for call in calls if "seconds" in call and not call.get("replayed")]
+                models[model]["p95_ms"] = _percentile(times, .95)
+            else:
+                models[model]["estimated_peak_usd"] = sum(call.get("peak_usd", 0.) for call in calls)
     return report
 
 
@@ -183,10 +223,17 @@ def main():
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--exclude", type=Path, action="append", default=[], help="Additional JSON registrations to exclude")
+    parser.add_argument("--chatgpt", action="store_true", help="Use GPT via ChatGPT OAuth for Battle advice")
     args = parser.parse_args()
     if not (1 <= args.pairs <= 128 and args.workers >= 1):
         parser.error("Use 1–128 pairs and at least one worker")
-    names = [KEY_NAMES[model] for model in (JEV, FLASH)]
+    battle_model = GPT if args.chatgpt else FLASH
+    if args.chatgpt:
+        try:
+            Session().require_connection()
+        except ValueError as error:
+            parser.error(str(error))
+    names = [KEY_NAMES[model] for model in (JEV, battle_model) if model in KEY_NAMES]
     keys, _ = credentials(names, args.env_file)
     if missing := set(names) - keys.keys():
         parser.error("Configure " + ", ".join(sorted(missing)))
@@ -200,11 +247,15 @@ def main():
     registration = output / "registration.json"
     runtime = dict(system=platform.system(), arch=platform.machine(), python=platform.python_version(),
                    node=subprocess.check_output(["node", "--version"], text=True).strip())
-    definition = dict(pools=pools, workers=workers, opponent=OPPONENT, models=[JEV, FLASH], assets=digest(MANIFEST),
+    definition = dict(pools=pools, workers=workers, opponent=OPPONENT, models=[JEV, battle_model], assets=digest(MANIFEST),
                       runtime=runtime,
-                      sources={name: digest(Path(__file__).with_name(name)) for name in (
+                      sources={name: digest(Path(__file__).parent / name) for name in (
                           Path(__file__).name, "release_live.py", "release_runtime.py", "release_evidence.py", "sim.py",
-                          "quicksilver.py", "showdown.cjs")})
+                          "quicksilver.py", "showdown.cjs", "search.cjs", "search85.py", "public_planning.py",
+                          "battle_validity.py", "research_ai85/study.py")})
+    if args.chatgpt:
+        for name in ("chatgpt_oauth.py", "chatgpt_adviser.py"):
+            definition["sources"][name] = digest(Path(__file__).parent / name)
     if registration.exists():
         if read(registration) != definition:
             parser.error("Registered inputs differ. Use a new output directory")
@@ -219,13 +270,17 @@ def main():
         output.mkdir(parents=True, exist_ok=True)
         publish_json(registration, definition)
     store = PairedStore(output / "batches", fingerprint(definition), pools, [OPPONENT])
+    trace_dir = output / "battle"
+    trace_dir.mkdir(exist_ok=True)
     completed, _ = store.recover()
     pending = [int(seed) for seed in pools if int(seed) not in completed]
     Random(args.seed ^ 0x762E).shuffle(pending)
     roots = iter(pending)
-    print(f"Full Testing release vs public Quicksilver + {JEV}: {len(pools)} pairs, {workers} workers", flush=True)
+    candidate = f"Champion search + {GPT} (ChatGPT OAuth)" if args.chatgpt else "Full Testing release"
+    print(f"{candidate} vs public Quicksilver + {JEV}: {len(pools)} pairs, {workers} workers", flush=True)
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as executor:
-        jobs = {executor.submit(play_pair, assets, cards, root): root for _, root in zip(range(workers), roots)}
+        jobs = {executor.submit(play_pair, assets, cards, root, trace_dir, battle_model=battle_model): root
+                for _, root in zip(range(workers), roots)}
         while jobs:
             done, _ = wait(jobs, return_when=FIRST_COMPLETED)
             for job in done:
@@ -245,10 +300,10 @@ def main():
                         if call["outcome"] in FATAL_API:
                             raise RuntimeError(f"{call['model_requested']} unavailable: {call['outcome']}")
             for _, root in zip(done, roots):
-                jobs[executor.submit(play_pair, assets, cards, root)] = root
-    summary = report_pairs([completed[root][OPPONENT] for root in sorted(completed)])
+                jobs[executor.submit(play_pair, assets, cards, root, trace_dir, battle_model=battle_model)] = root
+    summary = report_pairs([completed[root][OPPONENT] for root in sorted(completed)], battle_model)
     qualified = (summary["opponent_api"][JEV]["games_with_accepted"] >= .95 * summary["games"]
-                 and all(summary["candidate_api"][model]["games_with_accepted"] for model in (JEV, FLASH)))
+                 and all(summary["candidate_api"][model]["games_with_accepted"] for model in (JEV, battle_model)))
     summary["api_qualified"] = qualified
     publish_json(output / "matches.json", {"pools": pools, "report": {OPPONENT: summary}})
     print(json.dumps(summary, ensure_ascii=True), flush=True)

@@ -60,7 +60,7 @@ def observe_opposition(service, prior, counts):
     return patch.object(prior, "scenarios", scenarios)
 
 
-def review_battle(service, planner, *, last_turn=5):
+def review_battle(service, planner, *, last_turn=5, change_counter="deepseek_chosen_change"):
     original_plan, original_score = planner._plan, planner._score
     review = []
 
@@ -74,6 +74,9 @@ def review_battle(service, planner, *, last_turn=5):
         started = perf_counter()
         review.clear()
         selected = original_plan(decision, seat, evidence, ranked, coarse)
+        path = getattr(planner, "decision_path", None)
+        if path is not None:
+            path["search_action"] = selected
         if (not service.available or (last_turn is not None and decision.observation["turn"] > last_turn)
                 or not all(decision.observation["active"])):
             return selected
@@ -98,8 +101,14 @@ def review_battle(service, planner, *, last_turn=5):
         answer = select_deepseek(service, BATTLE, state, instruction, timeout)
         valid = isinstance(answer.get("id"), str) and answer["id"] in labels
         recommended = decision.validate(labels[answer["id"]][0]) if valid else selected
+        if path is not None:
+            path["review"] = ("changed" if recommended != selected else "kept") if valid else "unusable response"
+            if valid:
+                path["model_action"] = recommended
         service.records[-1].update(accepted=valid, changed=recommended != selected)
-        planner.counts["deepseek_chosen_change"] += recommended != selected
+        if recommended != selected:
+            service.records[-1]["previous_action"] = selected
+        planner.counts[change_counter] += recommended != selected
         return recommended
 
     return patch.object(planner, "_score", score), patch.object(planner, "_plan", plan)
