@@ -150,9 +150,11 @@ def play_game(
     return play_battle(engine, rosters, policies, seed, battle_seed, choose)
 
 
-def play_battle(engine, rosters, policies, seed, battle_seed, choose):
+def play_battle(engine, rosters, policies, seed, battle_seed, choose, *, observe=None):
     """Run from team preview over the same player-view decisions as a full game."""
     start = dict(format=FORMAT, seed=battle_seed, rosters=rosters)
+    if observe is not None:
+        start["trace_battle"] = True
     search_seats = [seat for seat, policy in policies.items() if hasattr(policy, "choose_with_public_history")]
     if search_seats:
         start["search_seats"] = search_seats
@@ -167,6 +169,8 @@ def play_battle(engine, rosters, policies, seed, battle_seed, choose):
             policy.start(seed, seat, rosters)
             start["pivot_seat"] = seat
     reply = engine.call("start", **start)
+    if observe is not None:
+        observe(reply)
     for _ in range(500):
         if reply["ended"]:
             return reply["winner"]
@@ -180,6 +184,8 @@ def play_battle(engine, rosters, policies, seed, battle_seed, choose):
             if action is None:
                 return next(other for other in SEATS if other != seat)
             reply = engine.call("choose", seat=seat, action=action)
+            if observe is not None:
+                observe(reply)
     if reply["ended"]:
         return reply["winner"]
     raise RuntimeError("Benchmark match exceeded 500 decision rounds")

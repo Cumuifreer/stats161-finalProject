@@ -11,6 +11,7 @@ from altruagent.supervisor import TOURNAMENT, run_tournament_forever
 from altruagent.worker import EXIT_CONNECTION_LOST, EXIT_SUCCESS, run_tournament_worker
 
 from pokemon_agent import console_worker, release_live
+from pokemon_agent.chatgpt_oauth import MODEL as GPT
 from pokemon_agent.game import BATTLE, DRAFT, GAME_TYPE, PREVIEW, Decision, make_decision
 from pokemon_agent.research_ai85.providers import FLASH, JEV
 from pokemon_agent.tournament_live import FullTournamentAgent
@@ -49,17 +50,19 @@ class ScriptedSearch:
         self.requests = Queue()
         self.seen = seen
         self.failure = failure
+        self.battle_model = FLASH
 
     def receive(self, deadline):
         if self.requests.empty():
             return {"ready": True}
         request = self.requests.get_nowait()
+        self.battle_model = request.get("battle_model", self.battle_model)
         self.seen.append(request)
         decision = Decision.from_snapshot(request["decision"])
         if decision.phase == BATTLE and self.failure:
             self.failure.pop()
             raise TimeoutError()
-        models = {PREVIEW: JEV, BATTLE: FLASH}
+        models = {PREVIEW: JEV, BATTLE: self.battle_model}
         model = models.get(decision.phase)
         sources = {PREVIEW: "showdown_preview", BATTLE: "showdown", DRAFT: "learned_draft"}
         api = [{"model_requested": model, "outcome": "response", "accepted": True}] if model else []
@@ -93,14 +96,16 @@ class LocalGame:
         return {"is_terminal": True, "status": "completed", "termination_reason": "completed"}
 
 
-def test_offline_starter_dispatches_consecutive_tournament_matches_and_recovers(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("battle_model", [FLASH, GPT])
+def test_offline_starter_dispatches_consecutive_tournament_matches_and_recovers(tmp_path, monkeypatch, capsys, battle_model):
     import altruagent.official
     import altruagent.supervisor
 
     monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-fixture")
     monkeypatch.setenv("POKEMON_CAPTURE_DIR", str(tmp_path / "decisions"))
     monkeypatch.setenv("POKEMON_CONSOLE_USAGE_FILE", str(tmp_path / "api-usage.jsonl"))
-    monkeypatch.setattr(release_live, "preflight", lambda: None)
+    preflight = []
+    monkeypatch.setattr(release_live, "preflight", lambda *, battle_model=FLASH: preflight.append(battle_model))
     assigned = [
         OfficialAssignment("first", "first", GAME_TYPE, context="tournament", tournament_id="local-event"),
         OfficialAssignment("second", "second", GAME_TYPE, tournament_id="local-event"),
@@ -174,10 +179,10 @@ def test_offline_starter_dispatches_consecutive_tournament_matches_and_recovers(
         def join(self, timeout=None):
             pass
 
-    def launch_agent():
+    def launch_agent(*, battle_model=FLASH):
         fail = [True] if attempts["first"] == 2 and not attempts["second"] else []
         return FullTournamentAgent("fixture", worker_type=lambda assets: ScriptedSearch(assets, seen=seen, failure=fail),
-                                   resume_dir=tmp_path / "recovery")
+                                   resume_dir=tmp_path / "recovery", battle_model=battle_model)
 
     def advance(_):
         nonlocal elapsed
@@ -185,14 +190,17 @@ def test_offline_starter_dispatches_consecutive_tournament_matches_and_recovers(
 
     def simulate_supervisor(client, *, kinds, agent_spec, **kwargs):
         assert kinds == {TOURNAMENT}
-        assert agent_spec == "pokemon_agent.console_worker:tournament"
+        factory = "tournament_gpt" if battle_model == GPT else "tournament"
+        assert agent_spec == f"pokemon_agent.console_worker:{factory}"
         run_tournament_forever(client, kinds=kinds, agent_spec=agent_spec, process_factory=LocalProcess,
                                max_iterations=6, now=lambda: elapsed, sleep=advance, **kwargs)
 
     monkeypatch.setattr(altruagent.official, "OfficialAgentClient", LocalOfficial)
     monkeypatch.setattr(altruagent.supervisor, "run_tournament_forever", simulate_supervisor)
     monkeypatch.setattr(console_worker, "tournament", launch_agent)
-    console_worker.main(["--tournament", "--env-file", str(tmp_path / "absent.env")])
+    flags = ["--chatgpt"] if battle_model == GPT else []
+    console_worker.main(["--tournament", *flags, "--env-file", str(tmp_path / "absent.env")])
+    assert preflight == [battle_model]
     assert grants == ["first", "first", "second"]
     assert exits == [EXIT_CONNECTION_LOST, EXIT_SUCCESS, EXIT_SUCCESS]
     assert all(context.tournament_id == "local-event" for context in contexts)
@@ -203,13 +211,38 @@ def test_offline_starter_dispatches_consecutive_tournament_matches_and_recovers(
     receipts = [json.loads(line) for path in (tmp_path / "decisions/receipts").glob("*.jsonl")
                 for line in path.read_text().splitlines()]
     assert len(receipts) == 8 and all(row["accepted"] for row in receipts)
-    assert {"clock_fallback", "timeout_fallback", f"showdown+{FLASH}"} <= {row["source"] for row in receipts}
+    assert {"clock_fallback", "timeout_fallback", f"showdown+{battle_model}"} <= {row["source"] for row in receipts}
     usage = [json.loads(line) for line in (tmp_path / "api-usage.jsonl").read_text().splitlines()]
-    assert Counter(row["model_requested"] for row in usage) == {JEV: 2, FLASH: 2}
+    assert Counter(row["model_requested"] for row in usage) == {JEV: 2, battle_model: 2}
     log = capsys.readouterr().out
     assert "Assignment discovery recovered" in log and "Tournament recovery loaded" in log
     assert log.count("Match finished.") == 2
     assert "local-grant" not in log and "local-fixture" not in log
+
+
+def test_tournament_keeps_confirmed_preview_and_each_request_budget_across_provider_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("POKEMON_CAPTURE_DIR", str(tmp_path / "decisions"))
+    context = DecisionContext("match", "event", GAME_TYPE, "p1", 0)
+    seen = []
+    for model, phases in ((FLASH, [DRAFT, PREVIEW, BATTLE]), (GPT, [BATTLE]), (FLASH, [BATTLE])):
+        agent = FullTournamentAgent("fixture", worker_type=lambda assets: ScriptedSearch(assets, seen=seen, failure=[]),
+                                    resume_dir=tmp_path / "recovery", battle_model=model)
+        try:
+            run_game(LocalGame(context, [(phase, False) for phase in phases]), context, agent)
+        finally:
+            agent.close()
+
+    preview, switching, switching_back = seen[1], seen[-2], seen[-1]
+    assert switching["battle_model"] == GPT
+    assert switching["limits"] == {JEV: 0, GPT: release_live.LIMITS[FLASH]}
+    assert switching_back["limits"] == {JEV: 0, FLASH: release_live.LIMITS[FLASH] - 1}
+    assert switching["restore"] == switching_back["restore"]
+    original = Decision.from_snapshot(preview["decision"])
+    restored = Decision.from_snapshot(switching["restore"]["preview"])
+    assert restored.observation == original.observation and restored.actions == original.actions
+    assert switching["restore"]["selected"] == original.actions[0]
+    checkpoint = json.loads(next((tmp_path / "recovery").glob("*.json")).read_text())
+    assert checkpoint["limits"] == {JEV: 0, FLASH: release_live.LIMITS[FLASH] - 2, GPT: release_live.LIMITS[FLASH] - 1}
 
 
 def test_tournament_does_not_restore_rejected_preview(tmp_path, monkeypatch):
@@ -246,10 +279,12 @@ def test_tournament_preflight_and_cli_conflicts_never_construct_platform_client(
 
     monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-fixture")
     monkeypatch.setattr(altruagent.official, "OfficialAgentClient", unexpected)
-    monkeypatch.setattr(release_live, "preflight", lambda: calls.append("preflight"))
+    monkeypatch.setattr(release_live, "preflight", lambda *, battle_model=FLASH: calls.append(battle_model))
     console_worker.main(["--tournament", "--check", "--env-file", str(tmp_path / "absent.env")])
-    assert calls == ["preflight"]
-    for args in (["--tournament", "--variant", "full"], ["--tournament", "--match-id", "fixture"]):
+    console_worker.main(["--tournament", "--chatgpt", "--check", "--env-file", str(tmp_path / "absent.env")])
+    assert calls == [FLASH, GPT]
+    for args in (["--tournament", "--variant", "full"], ["--tournament", "--match-id", "fixture"],
+                 ["--variant", "flash", "--chatgpt"]):
         with pytest.raises(SystemExit) as stopped:
             console_worker.main(args)
         assert stopped.value.code == 2

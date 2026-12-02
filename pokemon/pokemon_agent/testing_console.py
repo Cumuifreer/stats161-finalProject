@@ -1,5 +1,6 @@
 """Textual console for starting and observing existing Pokémon runners."""
 import argparse
+from collections import deque
 import json
 from pathlib import Path
 from queue import Empty
@@ -7,13 +8,16 @@ from secrets import randbelow
 import shutil
 from threading import Thread
 
+from rich.text import Text
+from textual import on
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Static, TabbedContent, TabPane
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Select, Static, TabbedContent, TabPane
 
+from .chatgpt_oauth import MODEL as GPT, Session
 from .console_jobs import (
-    KEYS, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
+    GPT_LABEL, KEYS, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
     launch, read_env, release_benchmark_args, run_folder, testing_args,
 )
 from .console_study import StudyProgress
@@ -21,6 +25,7 @@ from .console_study import StudyProgress
 
 DEFAULT_PAIRS = "4"
 LIVE_MODES = ("testing", "tournament")
+ADVISERS = (("DeepSeek Flash · frozen champion", "full"), (f"{GPT} · ChatGPT OAuth", "gpt"))
 
 
 class ConfirmTournament(ModalScreen[bool]):
@@ -34,10 +39,15 @@ class ConfirmTournament(ModalScreen[bool]):
     #tournament-dialog Static { height: auto; margin-bottom: 1; }
     """
 
+    def __init__(self, adviser):
+        super().__init__()
+        self.adviser = adviser
+
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="tournament-dialog"):
             yield Static("Connect to official Pokémon Tournament?")
             yield Static("This plays any formal Pokémon games assigned to your agent, including subsequent rounds.")
+            yield Static(self.adviser, markup=False)
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel-tournament")
                 yield Button("Connect", id="confirm-tournament", variant="warning")
@@ -65,6 +75,7 @@ class PokemonConsole(App):
     .line { height: auto; min-height: 3; margin-bottom: 1; }
     .line Label { width: 15; color: $text-muted; padding-top: 1; }
     .line Input { width: 1fr; }
+    .line Select { width: 1fr; }
     .matchup { height: auto; margin: 1 0; text-style: bold; }
     .buttons { height: 3; }
     Button { margin-right: 1; }
@@ -83,6 +94,8 @@ class PokemonConsole(App):
         self.closing=False
         self.study = study
         self.study_rows = None
+        self.log_rows = deque(maxlen=3000)
+        self.log_filter = ""
 
     def compose(self)->ComposeResult:
         yield Header()
@@ -92,6 +105,9 @@ class PokemonConsole(App):
                 with VerticalScroll():
                     yield Static(RELEASE_LABEL, id="testing-agent", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
+                        yield Label("Battle adviser")
+                        yield Select(ADVISERS, value="full", allow_blank=False, id="testing-adviser")
+                    with Horizontal(classes="line"):
                         yield Label("Match ID")
                         yield Input(placeholder="Optional • leave blank to watch Pokémon Testing",id="match-id")
                     with Horizontal(classes="buttons"):
@@ -100,7 +116,10 @@ class PokemonConsole(App):
                     yield Static("Create or join a match on the Testing dashboard.",classes="hint")
             with TabPane("Tournament", id="tournament-tab"):
                 with VerticalScroll():
-                    yield Static(RELEASE_LABEL, classes="matchup", markup=False)
+                    yield Static(RELEASE_LABEL, id="tournament-agent", classes="matchup", markup=False)
+                    with Horizontal(classes="line"):
+                        yield Label("Battle adviser")
+                        yield Select(ADVISERS, value="full", allow_blank=False, id="tournament-adviser")
                     yield Static("Connects to assigned official Pokémon matches and waits for subsequent rounds.", classes="hint")
                     with Horizontal(classes="buttons"):
                         yield Button("Start Tournament", id="tournament-start", variant="warning")
@@ -111,6 +130,9 @@ class PokemonConsole(App):
                     yield Static(f"{RELEASE_LABEL}\nvs {QUICKSILVER_JEV_LABEL}",
                                  id="bench-matchup", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
+                        yield Label("Battle adviser")
+                        yield Select(ADVISERS, value="full", allow_blank=False, id="bench-adviser")
+                    with Horizontal(classes="line"):
                         yield Label("Card-pool pairs")
                         yield Input(value=DEFAULT_PAIRS,id="pairs",type="integer")
                     with Horizontal(classes="line"):
@@ -119,8 +141,11 @@ class PokemonConsole(App):
                     with Horizontal(classes="buttons"):
                         yield Button("Run Benchmark",id="bench-start",variant="success")
                         yield Button("Stop",id="bench-stop",variant="error",disabled=True)
-                    yield Static("Each pool runs twice with seats swapped. Both sides use paid APIs.",classes="hint")
+                    yield Static("Each pool runs twice with seats swapped. Jev usage is billed separately.",classes="hint")
             with TabPane("Live log",id="log-tab"):
+                with Horizontal(classes="line"):
+                    yield Label("Filter match")
+                    yield Input(placeholder="Match tag or seed shown in brackets", id="log-match")
                 yield RichLog(id="live-log",max_lines=1500,markup=False,wrap=True)
             if self.study is not None:
                 with TabPane("Study", id="study-tab"):
@@ -156,7 +181,8 @@ class PokemonConsole(App):
                 run.stop()
             return
         if group == "tournament":
-            self.push_screen(ConfirmTournament(), self._confirm_tournament)
+            adviser = GPT_LABEL if self.query_one("#tournament-adviser", Select).value == "gpt" else RELEASE_LABEL
+            self.push_screen(ConfirmTournament(adviser), self._confirm_tournament)
         else:
             self._start_run(group)
 
@@ -168,6 +194,14 @@ class PokemonConsole(App):
         run = self.runs.get(group)
         return run is not None and run.process.poll() is None
 
+    @on(Select.Changed, "#testing-adviser, #tournament-adviser, #bench-adviser")
+    def show_adviser(self, event):
+        label = GPT_LABEL if event.value == "gpt" else RELEASE_LABEL
+        if event.select.id == "bench-adviser":
+            self.query_one("#bench-matchup", Static).update(f"{label}\nvs {QUICKSILVER_JEV_LABEL}")
+        else:
+            self.query_one(f"#{event.select.id.removesuffix('-adviser')}-agent", Static).update(label)
+
     def _start_run(self, group):
         if self.closing or self._run_active(group):
             return
@@ -176,17 +210,22 @@ class PokemonConsole(App):
                 raise ValueError("Stop the other official runner before starting this mode.")
             self.environment=read_env(self.env_file)
             env=self.environment.copy()
-            folder=run_folder(self.project/"captures/console")
+            chatgpt = self.query_one(f"#{group}-adviser", Select).value == "gpt"
             if group in LIVE_MODES and not env.get(KEYS[0]):
                 raise ValueError("Official Agent key is missing from your environment file")
             if not env.get("TYPESAFE_API_KEY"):
                 raise ValueError("TypeSafe API key is missing")
-            if not env.get("DEEPSEEK_API_KEY"):
+            if chatgpt:
+                Session().require_connection()
+                env.pop("OPENAI_API_KEY", None)
+                env.pop("DEEPSEEK_API_KEY", None)
+            elif not env.get("DEEPSEEK_API_KEY"):
                 raise ValueError("DeepSeek API key is missing")
+            folder=run_folder(self.project/"captures/console")
             if group=="testing":
-                arguments=testing_args("full",self.query_one("#match-id",Input).value.strip())
+                arguments=testing_args("gpt" if chatgpt else "full",self.query_one("#match-id",Input).value.strip())
             elif group == "tournament":
-                arguments = ["-m", "pokemon_agent.console_worker", "--tournament"]
+                arguments = ["-m", "pokemon_agent.console_worker", "--tournament", *(["--chatgpt"] if chatgpt else [])]
             else:
                 pairs=int(self.query_one("#pairs",Input).value)
                 seed=int(self.query_one("#seed",Input).value or 1+randbelow(536870910))
@@ -194,8 +233,8 @@ class PokemonConsole(App):
                 env.pop("OPENAI_API_KEY",None)
                 if not shutil.which("node",path=env.get("PATH")):
                     raise ValueError("Install Node.js to run the Showdown benchmark")
-                arguments=release_benchmark_args(pairs,seed,folder)
-            run=self.launcher(self.project,folder,arguments,env,RELEASE_LABEL)
+                arguments=release_benchmark_args(pairs,seed,folder,chatgpt=chatgpt)
+            run=self.launcher(self.project,folder,arguments,env,GPT_LABEL if chatgpt else RELEASE_LABEL)
             self.runs[group]=run
             if group == "tournament":
                 self.query_one("#tournament-logs", Static).update(f"Logs  •  {folder}")
@@ -208,6 +247,7 @@ class PokemonConsole(App):
     def refresh_runs(self):
         try:
             log=self.query_one("#live-log",RichLog)
+            status_widget=self.query_one("#status",Static)
         except Exception:
             return
         status=[]
@@ -242,8 +282,10 @@ class PokemonConsole(App):
                     run.phase="Match finished"
                 elif group=="bench" and ("completed" in line.lower() or " / 2" in line):
                     run.phase="Paired games running"
-                log.write(f"{group.capitalize()}   {line}")
-            run.telemetry.poll(run.folder)
+                self._write_log(log, group, "", line)
+            for style, line in run.telemetry.poll(run.folder):
+                match = line[1:].split("]", 1)[0]
+                self._write_log(log, group, style, line, match=match)
             if not active:
                 code=run.process.returncode
                 run.phase="Stopped" if run.stopper else ("Completed" if code==0 else f"Exited ({code})")
@@ -292,9 +334,28 @@ class PokemonConsole(App):
                 providers.append(f"{label} {provider_uses} calls · ${amount:.4f} estimated ({metered}/{provider_uses} metered)")
             else:
                 providers.append(f"{label} {configured} · 0 calls")
-        self.query_one("#status",Static).update("\n".join([*status,"   |   ".join(providers)]))
+        if GPT in costs:
+            providers.append(f"ChatGPT OAuth {costs[GPT][0]} calls · subscription usage")
+        status_widget.update("\n".join([*status,"   |   ".join(providers)]))
+
+    def _write_log(self, log, group, style, line, *, match=""):
+        match = match.casefold()
+        message = Text(f"{group.capitalize()}   {line}", style=style)
+        self.log_rows.append((match, message))
+        if self.log_filter in match:
+            log.write(message)
+
+    @on(Input.Changed, "#log-match")
+    def filter_log(self, event):
+        self.log_filter = event.value.strip().casefold()
+        log = self.query_one("#live-log", RichLog)
+        log.clear()
+        for match, message in self.log_rows:
+            if self.log_filter in match:
+                log.write(message)
 
     def action_clear_log(self):
+        self.log_rows.clear()
         self.query_one("#live-log",RichLog).clear()
 
     def action_close(self):

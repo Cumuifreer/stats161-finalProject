@@ -53,6 +53,7 @@ let searchEvents;
 let proxySeats;
 let proposalPreviews;
 let labelRoot;
+let traceBattle;
 const labelMode = process.argv[2] === "--counterfactual-labels";
 const revealed = new Map();
 const previewRosters = new Map();
@@ -217,6 +218,7 @@ function choiceText(side, action) {
 function handle(message) {
     if (message.command === "start") {
         labelRoot = undefined;
+        traceBattle = message.trace_battle;
         battle?.destroy();
         battle = new Battle({formatid: message.format, seed: message.seed});
         revealed.clear();
@@ -304,6 +306,7 @@ function handle(message) {
         ended: battle.ended,
         winner: battle.winner || null,
         views,
+        ...(traceBattle ? {protocol_log: publicLog()} : {}),
     };
 }
 

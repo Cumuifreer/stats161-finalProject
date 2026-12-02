@@ -262,6 +262,7 @@ function prepare(message, cards, view) {
         root.field.terrainState = root.initEffectState({id: ""});
         root.field.pseudoWeather = {};
         const ranges = [];
+        const sleep = [];
         for (const [index, side] of root.sides.entries()) {
             const ours = index === ourIndex;
             const hp = [];
@@ -275,7 +276,12 @@ function prepare(message, cards, view) {
                 pokemon.fainted = !pokemon.hp;
                 pokemon.status = record.status;
                 pokemon.statusState = root.initEffectState({id: record.status, target: pokemon});
-                if (extended && record.status === "slp") pokemon.statusState.time = Math.max(1, 3 - (record.sleepTicks || 0));
+                if (extended && record.status === "slp") {
+                    const attempts = record.sleepTicks || 0;
+                    pokemon.statusState.time = Math.max(1, 3 - attempts);
+                    sleep.push({index, slot, species: record.species, attempts,
+                                min: Math.max(1, 2 - attempts), max: Math.max(1, 4 - attempts)});
+                }
                 if (extended && record.status === "tox") pokemon.statusState.stage = Math.min(15, record.poisonTicks || 0);
                 pokemon.item = record.item;
                 pokemon.itemState = root.initEffectState({id: record.item, target: pokemon});
@@ -341,7 +347,7 @@ function prepare(message, cards, view) {
         root.makeRequest("move");
         const views = root.sides.map(view);
         if (proxy) views[SEATS.indexOf(proxy.id)].pivot = {request: proxy.activeRequest, preview_request: previewRequest};
-        return {views, state: JSON.stringify(root.toJSON()), ranges, fields: fieldSummary(root)};
+        return {views, state: JSON.stringify(root.toJSON()), ranges, sleep, fields: fieldSummary(root)};
     } finally {
         root.destroy();
     }
@@ -458,7 +464,7 @@ module.exports = ({view, choiceText, movingOptions}) => {
             }
             if (snapshot.reason) return {reason: snapshot.reason};
             if (message.world !== undefined) worlds.set(message.world, snapshot);
-            return {views: snapshot.views, fields: snapshot.fields};
+            return {views: snapshot.views, fields: snapshot.fields, ...(snapshot.sleep.length ? {sleep: snapshot.sleep} : {})};
         }
         if (message.command !== "evaluate") throw new Error("Unknown public search command");
         const world = message.world === undefined ? snapshot : worlds.get(message.world);

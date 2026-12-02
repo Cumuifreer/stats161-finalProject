@@ -130,6 +130,109 @@ def test_usage_poll_reads_partial_lines_once(tmp_path):
     assert count["estimated"] == pytest.approx(2 * (.044*400 + 1.32*1200 + 3.96*70) / 1e6)
 
 
+def test_live_log_renders_battle_choices_and_results_once(tmp_path):
+    folder = tmp_path / "results" / "battle"
+    folder.mkdir(parents=True)
+    frame = {"kind": "decision", "match": "42/p1", "seat": "p1", "source": "showdown+deepseek-flash",
+             "decision_ms": 840, "decision": {"phase": "moving", "observation": {"turn": 2,
+                 "active": [{"species": "ironhands", "hp": .63, "boosts": {"atk": -2}}, None],
+                 "opponents": [{"species": "garchomp", "hp": .10, "status": "slp"}, None]}},
+             "action": {"slot_0": {"type": "move", "move_id": "fakeout", "target": 1}, "slot_1": {"type": "pass"}},
+             "api": [{"model_requested": "deepseek-flash", "accepted": True, "changed": True, "replayed": True}],
+             "decision_path": {"search_action": {"slot_0": {"type": "move", "move_id": "drainpunch", "target": 1}},
+                               "review": "changed", "spent_fake_out_slots": [0], "legal": 18, "eligible": 18,
+                               "sleep_worlds": [{"status": [{"species": "garchomp", "attempts": 1, "min": 1, "max": 3}]}]}}
+    result = {"kind": "events", "match": "42/p1", "events": ["|turn|2", "|move|p1a: Iron Hands|Fake Out||[still]",
+              "|-fail|p1a: Iron Hands", "|-hint|Fake Out only works on your first turn out.", "|turn|3",
+              "|move|p2a: Garchomp|Scale Shot|p1a: Iron Hands", "|-crit|p1a: Iron Hands",
+              "|-damage|p1a: Iron Hands|12/100", "|-hitcount|p1a: Iron Hands|3",
+              "|-heal|p1a: Iron Hands|18/100|[from] item: Leftovers"]}
+    (folder / "42-p1.jsonl").write_text(json.dumps(frame) + "\n" + json.dumps(result) + "\n")
+    telemetry = Telemetry()
+    lines = telemetry.poll(tmp_path)
+    display = "\n".join(line for _, line in lines)
+    assert "ironhands 63% atk-2" in display and "garchomp 10% SLP" in display
+    assert "fakeout → foe garchomp" in display and "changed choice" in display
+    assert "changed choice · replayed" in display
+    assert "Search   ironhands drainpunch" in display and "Fake Out spent" in display
+    assert "garchomp 1–3 left" in display and "▰▰▰▱▱" in display
+    used = next(i for i, (_, line) in enumerate(lines) if "T2 resolved" in line and "used Fake Out" in line)
+    failure = next(i for i, (style, line) in enumerate(lines) if style == "yellow" and "Iron Hands failed" in line)
+    assert used < failure and display.count("Iron Hands failed") == 1
+    assert "Fake Out only works" in lines[failure][1]
+    assert lines[failure + 1][0] == "dim" and "T3 resolved" in lines[failure + 1][1]
+    assert "Critical hit on p1a Iron Hands" in lines[failure + 1][1]
+    assert "p1a Iron Hands hit 3 times" in lines[failure + 1][1]
+    assert "p1a Iron Hands HP 18/100 from item: Leftovers" in lines[failure + 1][1]
+    assert telemetry.poll(tmp_path) == []
+
+
+def test_live_log_names_forced_replacement_and_search_fallback():
+    from pokemon_agent.battle_log import log_lines
+
+    switch = {"slot_0": {"type": "switch", "species": "garchomp"}, "slot_1": {"type": "pass"}}
+    board = {"turn": 4, "active": [{"species": "ironhands", "hp": 0}, None]}
+    row = {"source": "joint", "seat": "p1", "decision": {"phase": "moving", "observation": board},
+           "action": switch, "decision_path": {"search_action": switch, "search_reason": "forced replacement"}}
+    lines, _ = log_lines(row, "42/p1", 4)
+    assert sum("switch to garchomp" in line for _, line in lines) == 1
+    assert "Forced replacement" in lines[-1][1]
+    board["active"][0]["hp"] = .5
+    row["decision_path"]["search_reason"] = "no completed search world"
+    lines, _ = log_lines(row, "42/p1", 4)
+    assert "Selected" in lines[-1][1] and "no completed search world" in lines[-1][1]
+
+
+def test_live_log_identifies_gpt_as_the_battle_reviewer():
+    from pokemon_agent.battle_log import log_lines
+    from pokemon_agent.chatgpt_oauth import MODEL
+
+    action = {"slot_0": {"type": "pass"}}
+    row = {"source": "showdown", "seat": "p1", "action": action,
+           "decision": {"phase": "moving", "observation": {"turn": 2}},
+           "decision_path": {"search_action": action, "review_model": MODEL, "review": "changed"}}
+    lines, _ = log_lines(row, "42/p1", 2)
+    assert any(f"{MODEL} changed" in line for _, line in lines)
+
+
+def test_live_log_groups_preview_forecasts_by_lead_pair():
+    from pokemon_agent.battle_log import log_lines
+
+    row = {"seat": "p1", "decision": {"phase": "team_preview"},
+           "action": {"leads": ["arcanine", "rillaboom"],
+                      "bring": ["arcanine", "rillaboom", "tinglu", "porygon2"]}}
+    lines, _ = log_lines(row, "42/p1", None)
+    assert len(lines) == 1
+    row["forecast"] = {"forecast": [({"leads": ["ironvaliant", "incineroar"]}, .34),
+                                     ({"leads": ["cresselia", "gholdengo"]}, .38),
+                                     ({"leads": ["incineroar", "ironvaliant"]}, .28)]}
+    lines, _ = log_lines(row, "42/p1", None)
+    assert lines[-1] == ("dim", "[42/p1] p1 Opponent lead forecast   "
+                                "incineroar / ironvaliant 62% · cresselia / gholdengo 38%")
+
+
+def test_live_log_match_filter_restores_recent_hidden_rows(tmp_path):
+    from textual.widgets import RichLog, TabbedContent
+
+    async def check():
+        app = PokemonConsole(tmp_path, tmp_path / ".env")
+        async with app.run_test(size=(112, 42)) as pilot:
+            app.query_one(TabbedContent).active = "log-tab"
+            await pilot.pause()
+            log = app.query_one(RichLog)
+            app._write_log(log, "bench", "", "[42/p1] Opening", match="42/p1")
+            app._write_log(log, "bench", "", "[42/p2] Opening", match="42/p2")
+            match = app.query_one("#log-match", Input)
+            match.value = "42/p2"
+            await pilot.pause()
+            assert [line.text.strip() for line in log.lines] == ["Bench   [42/p2] Opening"]
+            match.value = ""
+            await pilot.pause()
+            assert len(log.lines) == 2
+
+    asyncio.run(check())
+
+
 def test_finished_benchmark_surfaces_pair_count_and_interval(tmp_path):
     folder = tmp_path / "results"
     folder.mkdir()
@@ -199,7 +302,7 @@ def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch)
     async def check():
         app = PokemonConsole(tmp_path, tmp_path / ".env", launcher=launch)
         async with app.run_test(size=(112, 42)) as pilot:
-            assert not list(app.query(Select))
+            assert app.query_one("#testing-adviser", Select).value == "full"
             assert RELEASE_LABEL in str(app.query_one("#testing-agent", Static).render())
             app.query_one("#match-id", Input).value = "example"
             await pilot.pause()
@@ -267,7 +370,7 @@ def test_console_full_release_benchmark_uses_bundled_opponent_and_both_keys(tmp_
             tabs = app.query_one(TabbedContent)
             tabs.active = "bench-tab"
             await pilot.pause()
-            assert not list(app.query(Select))
+            assert app.query_one("#bench-adviser", Select).value == "full"
             matchup = str(app.query_one("#bench-matchup", Static).render())
             assert RELEASE_LABEL in matchup and QUICKSILVER_JEV_LABEL in matchup
             app.query_one("#pairs", Input).value = "48"
@@ -298,14 +401,65 @@ def test_console_full_release_benchmark_uses_bundled_opponent_and_both_keys(tmp_
     assert "ALTRUAGENT_OFFICIAL_AGENT_KEY" not in environment
 
 
-def test_console_tournament_requires_confirmation_and_stops_its_runner(tmp_path, monkeypatch):
+@pytest.mark.parametrize("group", ["testing", "bench"])
+def test_console_launches_gpt_only_after_explicit_selection(tmp_path, monkeypatch, group):
+    from pokemon_agent.chatgpt_oauth import MODEL, Session
+
+    monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-test-fixture")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "local-jev-fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-key-fixture")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setattr("pokemon_agent.testing_console.shutil.which", lambda *args, **kwargs: "node")
+    attempts = []
+
+    def launch(project, folder, arguments, environment, label):
+        attempts.append((arguments, environment, label))
+        return SimpleNamespace(process=SimpleNamespace(poll=lambda: 0, returncode=0), folder=folder,
+                               label=label, telemetry=Telemetry(), log=Queue(), reader=None, stopper=None, model=None)
+
+    async def check():
+        app = PokemonConsole(tmp_path, tmp_path / ".env", launcher=launch)
+        monkeypatch.setattr(Session, "require_connection", lambda self: {})
+        async with app.run_test(size=(112, 42)) as pilot:
+            app.query_one(TabbedContent).active = f"{group}-tab"
+            app.query_one(f"#{group}-adviser", Select).value = "gpt"
+            await pilot.pause()
+            assert await pilot.click(f"#{group}-start")
+            await pilot.pause()
+
+    asyncio.run(check())
+    [(args, env, label)] = attempts
+    assert MODEL in label
+    assert "OPENAI_API_KEY" not in env and "DEEPSEEK_API_KEY" not in env
+    assert env["TYPESAFE_API_KEY"] == "local-jev-fixture"
+    if group == "testing":
+        assert args[-2:] == ["--variant", "gpt"]
+    else:
+        assert "--chatgpt" in args and "ALTRUAGENT_OFFICIAL_AGENT_KEY" not in env
+
+
+@pytest.mark.parametrize("adviser", ["full", "gpt"])
+def test_console_tournament_requires_confirmation_and_stops_its_runner(tmp_path, monkeypatch, adviser):
+    from pokemon_agent.chatgpt_oauth import MODEL, Session
+
     monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-official")
     monkeypatch.setenv("TYPESAFE_API_KEY", "local-jev")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-flash")
+    monkeypatch.setenv("OPENAI_API_KEY", "local-openai-unused")
+    if adviser == "gpt":
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.setattr(Session, "require_connection", lambda self: {})
+    else:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "local-flash")
     launches = []
     stops = []
 
     def launch(project, folder, arguments, environment, label):
+        assert environment["ALTRUAGENT_OFFICIAL_AGENT_KEY"] == "local-official"
+        if adviser == "gpt":
+            assert MODEL in label
+            assert "OPENAI_API_KEY" not in environment and "DEEPSEEK_API_KEY" not in environment
+        else:
+            assert label == RELEASE_LABEL
         launches.append(arguments)
         log = Queue()
         log.put('{"console":"tournament","state":"Waiting for Pokémon Tournament"}')
@@ -325,6 +479,9 @@ def test_console_tournament_requires_confirmation_and_stops_its_runner(tmp_path,
             tabs = app.query_one(TabbedContent)
             assert tabs.active == "testing-tab" and not launches
             tabs.active = "tournament-tab"
+            select = app.query_one("#tournament-adviser", Select)
+            assert select.value == "full"
+            select.value = adviser
             await pilot.pause()
             assert not launches
             assert await pilot.click("#tournament-start")
@@ -338,7 +495,10 @@ def test_console_tournament_requires_confirmation_and_stops_its_runner(tmp_path,
             await pilot.pause()
             assert await pilot.click("#confirm-tournament")
             await pilot.pause()
-            assert launches == [["-m", "pokemon_agent.console_worker", "--tournament"]]
+            expected = ["-m", "pokemon_agent.console_worker", "--tournament"]
+            if adviser == "gpt":
+                expected.append("--chatgpt")
+            assert launches == [expected]
             assert tabs.active == "log-tab"
             assert "Waiting for Pokémon Tournament" in str(app.query_one("#status", Static).render())
             assert app.query_one("#testing-start", Button).disabled
