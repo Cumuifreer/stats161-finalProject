@@ -1,15 +1,15 @@
-- Pushing a seer claim day 1 backfired; attacking claimants early draws suspicion onto yourself.
-- I pressed quiet players 2 and 3 while my ally stayed silent; spread pressure to avoid associating.
-- Voting with the majority on a seer claim is risky; wolves should stay off the leading innocent wagon.
-- Don't echo teammates or shared phrasing; it drew a day-1 wagon on ally 2 and nearly on me.
-- When bussing a wolf ally, build the case first before the seer's death makes your switch look opportunistic.
-- Killing the seer (0) before securing a village mislynch left me outnumbered 2-to-1 with no cover.
-- Unanimous bandwagon votes (7-1) on a villager should signal wolves hiding in the crowd; scrutinize late silent followers like Player2.
-- Ask the seer for reads before they die at night; losing unclaimed checks wasted info.
-- Chasing 'echoed my line' noise got a villager killed; demand concrete suspect reasoning instead of tone nitpicks.
-- Killing the vocal accuser (Player1) night 1 removed a useful distraction and made me look guilty instead.
-- Pointing at abstainers (Player4/6) backfired; abstaining is common for villagers, not a wolf tell.
-- Over-explaining my vote reasoning drew attention; a shorter, vaguer justification would have blended better.
-- Don't over-pressure quiet players like Player6; copying a line isn't wolf-indicative and wastes town attention.
-- Push a concrete vote on your top wolf-probability read (Player4) instead of ending with vague questions.
-- Track who accuses whom; clustered accusations on one player can reveal a coordinated wolf push.
+- Verify seer claims before pushing their target: Player7's fake seer claim on me caused me to overlook Player12's real wolf behavior.
+- Don't blindly trust DMs that align with my suspicion: Player12's early agreement on Player3 and 2 was manipulative, and I never questioned why they avoided those wagons.
+- Track voting records consistently: Player12 never joined wolf wagons while I ignored this pattern in favor of DM rapport.
+- Voting a player for staying silent on an unexplained pile-on was reasonable, but the real wolves were leading that pile; suspect the loudest vote leaders too.
+- I correctly fingered wolves 0 and 1 by their crowd-voting records; trust cumulative voting patterns over first-day chatter.
+- Private nudges from players like 0 steering me toward 5 were wolf-framing; treat such 'helpful' DMs as suspicious.
+- I voted with the same pile-on wagon three days running (0, 5, 6); villagers noticed my votes lacked independent reasoning—vary targets and justify with evidence.
+- I never killed or pressured the vocal questioners (9, 10); silencing sharp villagers early would have removed my biggest threats.
+- I let Player4 (seer) reach night 4 while killing low-info villagers; should have hunted quieter suspicious-looking seats sooner to keep cover.
+- Don't publicly accuse your own wolf ally (10) as a 'quiet wolf vote'—it burns a packmate and gives villagers a credible read to rally behind.
+- On day 1, voting with the whole mob on 12 put you on record early; wolves should avoid being part of near-unanimous wagons.
+- Repeating the same accusation (10) across multiple days made your read look stale and echo-like—vary targets or drop it once it stalls.
+- Avoid voting your own wolf ally (10) on Day 3 — it confused town but also burned trust with teammate.
+- Don't broadcast the exact same suspect list to a private DM that you say publicly; it links you to allies.
+- When the seer dies Day 1 from a pile-on, expect scrutiny of everyone in that wagon — including yourself.

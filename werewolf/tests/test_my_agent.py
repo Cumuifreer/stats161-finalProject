@@ -25,12 +25,12 @@ class FakeLLM:
         return self.answer
 
 
-def state(obs, legal=(), dead=(), votes=None, alive=range(7), sub="day_vote", phase="moving", msgs=()):
+def state(obs, legal=(), dead=(), votes=None, alive=range(7), sub="day_vote", phase="moving", msgs=(), day=2):
     raw = {
         "session_id": "w", "game_type": "werewolf", "status": "in_progress", "state_version": 5,
         "phase": phase, "observation": obs, "is_terminal": False, "is_current_actor": True,
         "your_position": 2, "players": PLAYERS, "eliminated": False,
-        "game_state": {"day": 2, "phase": sub, "alive": [f"Bot{i}" for i in alive], "dead": list(dead),
+        "game_state": {"day": day, "phase": sub, "alive": [f"Bot{i}" for i in alive], "dead": list(dead),
                        "vote_history": votes},
         "new_messages": [{"seq": i, "sender": s, "recipients": [], "content": t, "type": "chat"} for i, (s, t) in enumerate(msgs)],
         "legal_actions": {"session_id": "w", "state_version": 5, "actions": [
@@ -260,7 +260,10 @@ def test_opens_softly_when_nobody_spoke():
     from altruagent.runner import SendMessage
     llm = FakeLLM({})
     a = MyAgent(llm)
-    out = a.choose_message(state("Your role: VILLAGER", phase="messaging"), CTX)
+    from altruagent import GameState
+    raw = state("Your role: VILLAGER", phase="messaging").raw
+    raw["game_state"]["day"] = 1                          # 開場句只在第一天
+    out = a.choose_message(GameState.from_mcp_state(raw), CTX)
     assert isinstance(out, SendMessage) and out.content   # 沒人講話：一句開場，不結束發言
     assert not llm.calls                       # 也不花 token
     b = MyAgent(FakeLLM({}))
@@ -277,11 +280,12 @@ def test_dead_seer_checks_count():
 
 
 def test_each_seat_has_own_style():
-    styles = set()
-    for me in range(7):
-        b = Notebook(); b.me = me
-        styles.add(b.summary()["my_talking_style"])
-    assert len(styles) == 7
+    for seed in ("game-a", "game-b"):
+        styles = set()
+        for me in range(7):
+            b = Notebook(); b.me = me; b.seed = seed
+            styles.add(b.summary()["my_talking_style"])
+        assert len(styles) == 7                      # 同一場 7 個座位都不一樣
 
 
 def test_my_public_target_tracked():
@@ -290,3 +294,158 @@ def test_my_public_target_tracked():
         {"from": "Player2", "to": "everyone", "text": "I suspect Player4, their vote made no sense."},
         {"from": "Player2", "to": ["Player5"], "text": "vote Player6 with me"}])
     assert b.summary()["my_public_target_today"] == 4    # 私訊不算公開立場
+
+
+def test_wolf_does_not_kill_seer_who_named_me():
+    b = Notebook()
+    b.update(state("Your role: WOLF\nYour fellow wolves: Player5"), [
+        {"from": "Player4", "to": "everyone", "text": "I'm the seer, Player2 is a wolf."},
+        {"from": "Player1", "to": "everyone", "text": "I suspect Player6."}])
+    assert b.summary()["do_not_kill_tonight"] == [4]
+    assert 4 not in b.seer_suspects()
+    acts = [type("A", (), {"action_id": str(i)})() for i in (1, 4, 6)]
+    assert b.fallback_pick(acts, "day_vote").action_id == "4"    # 白天投掉他
+    assert b.fallback_pick(acts, "night_wolf").action_id != "4"  # 晚上不刀他
+
+
+def test_wolves_kill_same_seat():
+    def wolf(me, ally):
+        b = Notebook()
+        b.update(state(f"Your role: WOLF\nYour fellow wolves: Player{ally}"), [])
+        b.me = me
+        return b
+    a, c = wolf(2, 5), wolf(5, 2)
+    msg = [{"from": "Player2", "to": ["Player5"], "text": "kill Player4 tonight"}]
+    a.update(state("Your role: WOLF\nYour fellow wolves: Player5"), msg)
+    c._read = 0; c.update(state("Your role: WOLF\nYour fellow wolves: Player2"), msg)
+    c.me = 5
+    assert a.kill_target(range(7)) == c.kill_target(range(7)) == 4
+    a2, c2 = wolf(2, 5), wolf(5, 2)          # 沒約：兩邊也要算出同一個
+    assert a2.kill_target(range(7)) == c2.kill_target(range(7))
+
+
+def test_fourteen_player_table():
+    from altruagent import GameState
+    raw = state("Your role: VILLAGER").raw
+    raw["players"] = [{"name": f"Bot{i}", "position": i} for i in range(14)]
+    raw["game_state"]["alive"] = [f"Bot{i}" for i in range(14)]
+    b = Notebook()
+    b.update(GameState.from_mcp_state(raw), [])
+    p = b.wolf_probs()
+    assert b.n == 14 and b.n_wolves == 3 and len(p) == 13
+    assert abs(sum(p.values()) - 3) < 1e-6          # 期望狼數 = 3
+    acts = [type("A", (), {"action_id": str(i), "label": "Abstain" if i == 14 else f"Player{i}"})() for i in (7, 14)]
+    assert b.fallback_pick(acts, "day_vote").action_id == "7"   # 7 是 Player7，不是棄票
+
+
+def test_leak_filter_catches_wolf_ally():
+    from agent.agent import LEAK
+    assert LEAK.search("keeping our wolf ally Player0 safe")
+
+
+def test_seer_claim_regex_no_false_positive():
+    from agent.agent import SEER_CLAIM
+    assert not SEER_CLAIM.search("Player0 died as seer and had voted Player2")
+    assert not SEER_CLAIM.search("Player1 had the same alignment as the seer on day 1")
+    assert SEER_CLAIM.search("I'm the seer and I checked Player4")
+
+
+def test_seer_public_claim_becomes_dm():
+    from altruagent.runner import SendMessage
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: SEER"), CTX)
+    a.notes_provider.notes["must_dm_now"] = False
+    a.book.checks = {4: "villager"}
+    out = a._guard_message(SendMessage("I'm the seer and I checked Player4, who is good."), CTX)
+    assert out.recipients == [4]                                  # 不准公開跳，改成私訊
+
+
+def test_seer_never_dms_checked_wolf():
+    from altruagent.runner import SendMessage
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: SEER"), CTX)
+    a.book.checks = {3: "wolf", 1: "villager"}
+    out = a._guard_message(SendMessage("I'm the seer. Real wolves: Player3.", [3]), CTX)
+    assert out.recipients == [1]                            # 洩漏內容改傳給查到的好人
+    out = a._guard_message(SendMessage("hey 3, who are you voting?", [3]), CTX)
+    assert out.recipients == [] and "hey 3" not in out.content  # 不私訊狼，改公開帶風向
+    a.book.checks = {3: "wolf"}
+    assert a._dm_target() != 3
+
+
+def test_seer_day1_wolf_check_holds():
+    st = state("Your role: SEER\nYour investigations: Player3 is wolf", day=1, msgs=[("Bot0", "hi"), ("Bot1", "hey")])
+    a = MyAgent(FakeLLM({}))
+    a._said[1] = 1
+    a._waited.add(1)
+    a.choose_message(st, CTX)
+    assert a.notes_provider.notes["must_dm_now"] is True       # 驗到狼：改私訊盲猜的好人
+    assert a.notes_provider.notes["day1_blind_ally"] not in (None, 3)
+    assert a.notes_provider.notes["hold_wolf_check_today"] is True
+
+
+def test_seer_info_regex_catches_soft_leaks():
+    from agent.agent import SEER_INFO
+    for txt in ["I checked Player0, he's good", "I've checked 0 and he's good", "Player0 is confirmed good",
+                "I know Player0 is a villager", "I can vouch for Player0", "I verified 0"]:
+        assert SEER_INFO.search(txt), txt
+    for txt in ["Player0 flipped villager", "0 feels honest to me", "what made you vote 3?"]:
+        assert not SEER_INFO.search(txt), txt
+
+
+def test_seer_only_dms_checked_villagers():
+    from altruagent.runner import SendMessage
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: SEER"), CTX)
+    a.book.checks = {1: "villager"}
+    out = a._guard_message(SendMessage("Player4, who's your suspect?", [4]), CTX)
+    assert out.recipients == [] and "Player4, who" not in out.content   # 沒查過的人 → 不私訊，原句也不公開
+    a.book.checks = {3: "wolf"}
+    out = a._guard_message(SendMessage("I'm the seer. Player3 is a wolf.", [5]), CTX)
+    assert out.recipients == [] and "seer" not in out.content and "Player3" in out.content  # 改公開帶風向
+    assert a._dm_target() is None
+
+
+def test_no_repeat_info_question():
+    from altruagent.runner import SendMessage
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: VILLAGER", msgs=[("Bot0", "Hi all, does anyone have any info?")]), CTX)
+    assert a.book.day in a.book.info_ask
+    out = a._guard_message(SendMessage("Player3 voted fast. Anyone have any reads?"), CTX)
+    assert "reads" not in out.content and "Player3" in out.content
+    out = a._guard_message(SendMessage("Any thoughts?"), CTX)
+    assert "?" not in out.content
+
+
+def test_seer_always_speaks_publicly():
+    st = state("Your role: SEER", msgs=[("Bot0", "hi"), ("Bot1", "hey")])
+    a = MyAgent(FakeLLM({}))
+    a._said[2] = 1
+    a._waited.add(2)
+    out = a.choose_message(st, CTX)
+    assert out.content and not out.recipients               # LLM 結束發言也要講一句帶風向
+
+
+def test_seer_day1_blind_ally():
+    from altruagent.runner import SendMessage
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: SEER\nYour investigations: Player3 is wolf", day=1), CTX)
+    out = a._guard_message(SendMessage("on a hunch Player3 felt a bit off to me."), CTX)
+    assert "Player3" in out.content                         # 公開講直覺可以
+    blind = a._seer_blind()
+    assert blind not in (None, 3, a.book.me)
+    out = a._guard_message(SendMessage("hey, want to team up today?", [blind]), CTX)
+    assert out.recipients == [blind]                        # Day 1 盲猜好人可以私訊
+    out = a._guard_message(SendMessage("I'm the seer, Player3 is a wolf.", [blind]), CTX)
+    assert not out.recipients                               # 但不能講身份
+
+
+def test_openers_unique_and_not_questions():
+    from agent.agent import OPENERS
+    b = Notebook()
+    b.seed = "x"
+    got = []
+    for me in range(14):
+        b.me = me
+        got.append(b.style(OPENERS))
+    assert len(set(got)) == 14 and not any("?" in g for g in got)
