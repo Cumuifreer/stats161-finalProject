@@ -13,7 +13,7 @@ pytest.importorskip("psutil")
 from textual.widgets import Button, Input, RichLog, Select, Static, TabbedContent
 
 from pokemon_agent.console_jobs import (
-    ABRA, ALPHAMON, CHAMPIONS_FAST, CHAMPIONS_SEARCH, JEV_POKE, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
+    ABRA, ALPHAMON, CHAMPIONS_FAST, CHAMPIONS_SEARCH, GPT_LABEL, JEV_POKE, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
     Telemetry, benchmark_args, testing_args as worker_args,
 )
 from pokemon_agent.blind85 import used_pools
@@ -302,7 +302,8 @@ def test_console_starts_and_stops_existing_testing_worker(tmp_path, monkeypatch)
     async def check():
         app = PokemonConsole(tmp_path, tmp_path / ".env", launcher=launch)
         async with app.run_test(size=(112, 42)) as pilot:
-            assert app.query_one("#testing-adviser", Select).value == "full"
+            app.query_one("#testing-adviser", Select).value = "full"
+            await pilot.pause()
             assert RELEASE_LABEL in str(app.query_one("#testing-agent", Static).render())
             app.query_one("#match-id", Input).value = "example"
             await pilot.pause()
@@ -370,7 +371,8 @@ def test_console_full_release_benchmark_uses_bundled_opponent_and_both_keys(tmp_
             tabs = app.query_one(TabbedContent)
             tabs.active = "bench-tab"
             await pilot.pause()
-            assert app.query_one("#bench-adviser", Select).value == "full"
+            app.query_one("#bench-adviser", Select).value = "full"
+            await pilot.pause()
             matchup = str(app.query_one("#bench-matchup", Static).render())
             assert RELEASE_LABEL in matchup and QUICKSILVER_JEV_LABEL in matchup
             app.query_one("#pairs", Input).value = "48"
@@ -402,7 +404,7 @@ def test_console_full_release_benchmark_uses_bundled_opponent_and_both_keys(tmp_
 
 
 @pytest.mark.parametrize("group", ["testing", "bench"])
-def test_console_launches_gpt_only_after_explicit_selection(tmp_path, monkeypatch, group):
+def test_console_launches_gpt_by_default(tmp_path, monkeypatch, group):
     from pokemon_agent.chatgpt_oauth import MODEL, Session
 
     monkeypatch.setenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "local-test-fixture")
@@ -422,8 +424,10 @@ def test_console_launches_gpt_only_after_explicit_selection(tmp_path, monkeypatc
         monkeypatch.setattr(Session, "require_connection", lambda self: {})
         async with app.run_test(size=(112, 42)) as pilot:
             app.query_one(TabbedContent).active = f"{group}-tab"
-            app.query_one(f"#{group}-adviser", Select).value = "gpt"
             await pilot.pause()
+            assert app.query_one(f"#{group}-adviser", Select).value == "gpt"
+            label_id = "#bench-matchup" if group == "bench" else "#testing-agent"
+            assert GPT_LABEL in str(app.query_one(label_id, Static).render())
             assert await pilot.click(f"#{group}-start")
             await pilot.pause()
 
@@ -480,8 +484,9 @@ def test_console_tournament_requires_confirmation_and_stops_its_runner(tmp_path,
             assert tabs.active == "testing-tab" and not launches
             tabs.active = "tournament-tab"
             select = app.query_one("#tournament-adviser", Select)
-            assert select.value == "full"
-            select.value = adviser
+            assert select.value == "gpt"
+            if adviser == "full":
+                select.value = adviser
             await pilot.pause()
             assert not launches
             assert await pilot.click("#tournament-start")

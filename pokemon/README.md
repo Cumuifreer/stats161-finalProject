@@ -1,6 +1,6 @@
 # Pokémon Agent
 
-A Pokémon VGC Doubles Draft agent for the STAT 161 AltruAgent competition. The full champion uses a frozen Showdown search and neural models across Draft, Preview and Battle. Jev 1.14.0 informs Preview and DeepSeek Flash reviews legal Battle candidates.
+A Pokémon VGC Doubles Draft agent for the STAT 161 AltruAgent competition. The full champion uses a frozen Showdown search and neural models across Draft, Preview and Battle. Jev 1.14.0 informs Preview. The console defaults to gpt-6.2-sol with medium reasoning for Battle review.
 
 ## Install on Apple Silicon
 
@@ -14,14 +14,14 @@ cd stats161-finalProject/pokemon
 
 After a pull, run `./setup-mac.sh` again from `pokemon/`. Setup prepares the Python and Node dependencies, assembles the runtime from the champion files in Git and the pinned upstream fixtures, and checks all 150 file hashes. It also creates `.env` from the template if needed. First-time setup needs network access for dependencies.
 
-Set `ALTRUAGENT_OFFICIAL_AGENT_KEY`, `TYPESAFE_API_KEY` (Jev) and `DEEPSEEK_API_KEY` in your local `.env`.
+Set `ALTRUAGENT_OFFICIAL_AGENT_KEY` and `TYPESAFE_API_KEY` (Jev) in your local `.env`. Authorize ChatGPT once with `.venv/bin/python -m pokemon_agent.chatgpt_oauth login`. If you select DeepSeek Flash, set `DEEPSEEK_API_KEY` in `.env`.
 
 ## Run the console
 
 ```sh
 source .venv/bin/activate
-python -m pokemon_agent.console_worker --variant full --check
-python -m pokemon_agent.console_worker --tournament --check
+python -m pokemon_agent.console_worker --variant gpt --check
+python -m pokemon_agent.console_worker --tournament --chatgpt --check
 python -m pokemon_agent.testing_console
 ```
 

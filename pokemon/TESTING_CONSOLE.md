@@ -4,27 +4,26 @@ Complete the [installation and environment setup](README.md#install-on-apple-sil
 
 ## Testing
 
-Open **Testing** and click **Start Testing**. Create or join the game in the Testing dashboard. Enter a Match ID before starting if the runner should watch one specific game. The equivalent CLI command is `python -m pokemon_agent.console_worker --variant full --match-id MATCH_ID`.
+Open **Testing** and click **Start Testing**. Create or join the game in the Testing dashboard. Enter a Match ID before starting if the runner should watch one specific game. The equivalent CLI command for the default adviser is `python -m pokemon_agent.console_worker --variant gpt --match-id MATCH_ID`.
 
 The status area shows the active phase, decision source and elapsed time. Click **Stop** at the end to shut down the Testing runner.
 
 ## ChatGPT OAuth Battle adviser
 
-From the project's activated Python environment, install the optional OAuth dependencies and authorize Pokémon Agent in the browser.
+The macOS setup installs the OAuth dependencies. From the project's activated Python environment, authorize Pokémon Agent in the browser on first use.
 
 ```sh
-python -m pip install -e '.[chatgpt]'
 python -m pokemon_agent.chatgpt_oauth login
 python -m pokemon_agent.testing_console
 ```
 
-Choose **gpt-6.2-sol · ChatGPT OAuth** under **Battle adviser** in Testing, Tournament, or Benchmark. The existing Showdown search presents the same legal finalists to GPT. If GPT times out or returns an unusable action, the adviser keeps the search choice. GPT requests use eligible ChatGPT plan usage. Jev still uses the TypeSafe key for Preview and the Benchmark opponent. Testing and Tournament also use the Official Agent key. All three tabs default to the frozen champion with DeepSeek Flash.
+Testing, Tournament and Benchmark preselect **gpt-6.2-sol · ChatGPT OAuth · medium** under **Battle adviser**. GPT has up to 6.5 seconds to review the legal finalists from Showdown search. If GPT times out or returns an unusable action, the adviser keeps the search choice. GPT requests use eligible ChatGPT plan usage. Jev uses the TypeSafe key for Preview and the Benchmark opponent. Testing and Tournament also use the Official Agent key. Select **DeepSeek Flash** to use the frozen Flash adviser.
 
 For a local preflight, run `python -m pokemon_agent.console_worker --variant gpt --check` for Testing or `python -m pokemon_agent.console_worker --tournament --chatgpt --check` for Tournament. To run the GPT Benchmark from the CLI, add `--chatgpt` to `python -m pokemon_agent.release_bench`. The Live log shows GPT participation and changed actions. Check the run's `api-usage.jsonl` for latency and outcomes, and [ChatGPT Usage](https://chatgpt.com/settings/usage) for plan consumption and credit settings.
 
 ## Tournament day
 
-1. Check registration and Self Hosted setup on the official dashboard. Run `python -m pokemon_agent.console_worker --tournament --check` locally.
+1. Check registration and Self Hosted setup on the official dashboard. Run `python -m pokemon_agent.console_worker --tournament --chatgpt --check` locally.
 2. Stop any Testing or Tournament runner using the same Official Agent Key. Open the **Tournament** tab, select a **Battle adviser**, and click **Start Tournament**. The confirmation shows the selected adviser. The runner starts discovery after you confirm **Connect**.
 3. Keep the Mac and runner online between rounds. The Starter discovers assigned Pokémon seats, renews the lease and waits for the next assignment after each game. Watch **Live log** for the assignment, connection deadline and result.
 4. Click **Stop Tournament** after your last game or press **Ctrl+Q** to stop and exit. To reconnect, reopen the tab and confirm **Connect** again. The Starter can resume seats still assigned to you. Platform clocks continue while the local runner is stopped.
@@ -35,14 +34,14 @@ For a deliberately launched CLI session with persistent logs, run the following 
 run_dir="$PWD/captures/console/tournament-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$run_dir"
 POKEMON_CAPTURE_DIR="$run_dir/decisions" POKEMON_CONSOLE_USAGE_FILE="$run_dir/api-usage.jsonl" \
-  python -m pokemon_agent.console_worker --tournament 2>&1 | tee "$run_dir/run.log"
+  python -m pokemon_agent.console_worker --tournament --chatgpt 2>&1 | tee "$run_dir/run.log"
 ```
 
 `python -m pokemon_agent.release_smoke --tournament` runs a complete local Showdown game with real Jev and Flash requests in a simulated Tournament context. It does not contact the competition platform.
 
 ## Benchmark
 
-The console pairs the full champion with public Quicksilver + native Jev 1.14.0. One card-pool pair runs two games with seats swapped. Leave the seed blank to draw a fresh one. Results include phase latency, timeouts, bank forfeits and model activity. The historical fingerprint index and local registrations prevent previously used pools from being reused. The default benchmark uses Jev and DeepSeek API calls.
+The console pairs the full champion with public Quicksilver + native Jev 1.14.0. One card-pool pair runs two games with seats swapped. Leave the seed blank to draw a fresh one. Results include phase latency, timeouts, bank forfeits and model activity. The historical fingerprint index and local registrations prevent previously used pools from being reused. The console defaults to Jev and ChatGPT. The benchmark CLI uses DeepSeek Flash unless you pass `--chatgpt`.
 
 ## Logs
 

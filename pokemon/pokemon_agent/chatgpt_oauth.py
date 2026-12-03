@@ -15,6 +15,7 @@ from uuid import uuid4
 import webbrowser
 
 MODEL = "gpt-6.2-sol"
+DEFAULT_EFFORT = "medium"
 ISSUER = "https://auth.openai.com"
 TOKEN_URL = ISSUER + "/api/accounts/oauth/token"
 RESOURCE = "https://api.openai.com/v1"

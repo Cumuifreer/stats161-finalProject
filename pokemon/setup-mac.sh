@@ -26,7 +26,7 @@ if (process.platform !== "darwin" || process.arch !== "arm64") {
 }
 '
 
-"$python" -m pip install -e '.[live,llm,bc,console]' -c release-constraints.txt
+"$python" -m pip install -e '.[live,llm,bc,console,chatgpt]' -c release-constraints.txt
 asset_dir=$("$python" -c '
 from dotenv import load_dotenv
 from pokemon_agent.release_assets import asset_root
@@ -41,4 +41,4 @@ npm ci --no-audit --no-fund --prefix "$asset_dir/fixtures/quicksilver/pokemon/si
 if [ ! -e .env ] && [ ! -L .env ]; then
     (umask 077; cp -n .env.example .env)
 fi
-printf '%s\n' 'Set your three API keys in .env, then run .venv/bin/python -m pokemon_agent.testing_console'
+printf '%s\n' 'Configure the Official Agent and TypeSafe keys in .env. For ChatGPT, sign in once with .venv/bin/python -m pokemon_agent.chatgpt_oauth login, then run .venv/bin/python -m pokemon_agent.testing_console.'

@@ -7,7 +7,7 @@ from time import perf_counter
 
 import httpx
 
-from .chatgpt_oauth import MODEL, RESOURCE, Session
+from .chatgpt_oauth import DEFAULT_EFFORT, MODEL, RESOURCE, Session
 from .research_ai85.providers import Service
 
 
@@ -15,8 +15,9 @@ ENDPOINT = RESOURCE + "/responses"
 
 
 class ChatGPTAdviser(Service):
-    def __init__(self, limit, *, session=None, transport=None):
+    def __init__(self, limit, *, effort=DEFAULT_EFFORT, session=None, transport=None):
         super().__init__(MODEL, None, limit)
+        self.effort = effort
         self.session = session if session is not None else Session()
         self.runner = asyncio.Runner()
         self.responses = httpx.AsyncClient(follow_redirects=False, trust_env=False, transport=transport)
@@ -54,12 +55,12 @@ class ChatGPTAdviser(Service):
             return None
         started = perf_counter()
         record = dict(model_requested=self.model, phase=phase, utc=datetime.now(timezone.utc).isoformat(),
-                      billing="chatgpt_plan")
+                      billing="chatgpt_plan", effort=self.effort, timeout_s=timeout)
         self.records.append(record)
         try:
             system, user = body["messages"]
             request_body = dict(model=self.model, instructions=system["content"], input=[user], store=False,
-                                stream=True, reasoning={"effort": "low"},
+                                stream=True, reasoning={"effort": self.effort},
                                 text={"format": {"type": "json_schema", "name": "pokemon_action", "strict": True,
                                                  "schema": {"type": "object", "additionalProperties": False,
                                                             "properties": {"id": {"type": "string"},
