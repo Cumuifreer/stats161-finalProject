@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
@@ -10,7 +11,7 @@ from agent import console_worker
 from agent.console_events import EventLog, ObservedGame, flash_usage
 from altruagent import DecisionContext, GameState
 from altruagent.mcp_transport import MCPToolError
-from altruagent.models import OfficialAssignment
+from altruagent.models import Message, OfficialAssignment
 from altruagent.runner import run_game
 
 MATCH_ID = str(UUID(int=4))
@@ -42,6 +43,7 @@ def test_practice_scope_requires_exact_non_tournament_werewolf_and_one_seat():
     ["tournament", "--check"],
     ["tournament", "--confirm-tournament", "--match-id", MATCH_ID],
     ["practice", "--match-id", MATCH_ID],
+    ["practice", "--confirm-practice"],
     ["practice", "--medium"],
     ["testing", "--match-id", "incorrect"],
 ])
@@ -107,10 +109,80 @@ def fake_state(role, size, phase, version, *, sub_phase="day_vote", terminal=Fal
     return GameState.from_mcp_state(raw)
 
 
+def practice_roster(tier):
+    return [{"position": i, "name": f"Reference {tier} (Player{i}, AWS)" if i else "Self-hosted"}
+            for i in range(7)]
+
+
+@pytest.mark.parametrize("tier", ["Easy", "Medium", "Strong"])
+def test_practice_state_reports_reference_tier_only_for_a_uniform_roster(tier, tmp_path):
+    path = tmp_path / "seat.jsonl"
+    events = EventLog(path, mode="practice")
+    context = DecisionContext(MATCH_ID, None, "werewolf", "agent", 0)
+    observed = ObservedGame(None, context, events)
+    view = fake_state("villager", 7, "messaging", 1)
+    players = practice_roster(tier)
+    view.raw["players"] = players[:-1]
+    observed.observe(view)
+    view.raw["players"] = players
+    observed.observe(view)
+    players[1] = {"position": 1, "name": "Other agent"}
+    observed.observe(view)
+    states = [row.get("reference_tier") for row in map(json.loads, path.read_text().splitlines())
+              if row["kind"] == "state"]
+    assert states == [None, tier, None]
+
+
+@pytest.mark.parametrize("size", [7, 14])
+def test_restart_during_discussion_does_not_count_recovered_old_pledges(size):
+    from agent.agent import MyAgent
+    from tests.test_werewolf_practice_regressions import ScriptedLLM
+
+    current = {"seq": 40, "sender": 5, "type": "chat", "content": "I will vote Player1."}
+    old = {"seq": 10, "sender": 6, "type": "chat", "content": "I will vote Player3."}
+    late = {"seq": 41, "sender": 3, "type": "chat", "content": "I will vote Player1."}
+    discussion = fake_state("villager", size, "messaging", 11)
+    discussion.new_messages = [Message.from_dict(current)]
+    move = fake_state("villager", size, "moving", 14)
+    final = fake_state("villager", size, "finished", 15, terminal=True)
+    for view in (discussion, move, final):
+        view.raw["game_state"]["day"] = 3
+
+    class Game:
+        reads = iter([discussion, move])
+
+        def get_state(self):
+            return next(self.reads)
+
+        def send_message(self, **_):
+            return {"accepted": True, "phase": "moving"}
+
+        def get_messages(self, *, since):
+            assert since == -1
+            return {"messages": [old, current, late]}
+
+        def play_action(self, **_):
+            return {"accepted": True, "state": final.raw}
+
+        def get_result(self):
+            return {"is_terminal": True, "status": "completed", "your_return": 1}
+
+    model = ScriptedLLM([{"decision": "end", "message": "", "recipient": None},
+                         {"action_id": str(6 if size == 7 else 7), "reasoning_summary": ""}])
+    context = DecisionContext("session", None, "werewolf", "agent", 0)
+    run_game(Game(), context, MyAgent(model, record=False), sleep=lambda _: None, log=lambda _: None)
+    question = json.loads(model.calls[-1][0][1]["content"])
+    assert question["latest_other_pledges_by_target"] == {
+        "1": [{"player": 3, "seq": 41}, {"player": 5, "seq": 40}],
+    }
+    assert next(row for row in question["recent_messages"] if row["seq"] == 10)["day"] is None
+
+
 @pytest.mark.parametrize("size", [7, 14])
 @pytest.mark.parametrize("role", ["villager", "seer", "wolf"])
+@pytest.mark.parametrize("billing", ["deepseek_api", "chatgpt_plan"])
 def test_scripted_mcp_records_model_chat_actions_recovers_a_stale_vote_and_gets_result(
-    size, role, tmp_path, monkeypatch
+    size, role, billing, tmp_path, monkeypatch
 ):
     night_phase = {"seer": "night_seer", "wolf": "night_wolf"}.get(role)
     target = 6 if size == 7 else 7
@@ -156,10 +228,17 @@ def test_scripted_mcp_records_model_chat_actions_recovers_a_stale_vote_and_gets_
 
     def answer(request):
         schema_prompt = json.loads(request.content)
-        prompt = json.loads(schema_prompt["messages"][1]["content"])
+        chatgpt = billing == "chatgpt_plan"
+        prompt = json.loads((schema_prompt["input"][0] if chatgpt else schema_prompt["messages"][1])["content"])
         payloads.append(prompt)
         output = ({"decision": "send", "recipient": None, "message": f"I will vote Player{target}."}
                   if prompt["decision"] == "message" else {"action_id": str(target), "reasoning_summary": "Table record"})
+        if chatgpt:
+            assert request.headers["authorization"] == "Bearer test-oauth-token"
+            assert schema_prompt["store"] is False and schema_prompt["stream"] is True
+            body = {"model": console_worker.GPT_MODEL, "usage": {"input_tokens": 100, "output_tokens": 15},
+                    "output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(output)}]}]}
+            return httpx.Response(200, text="data: " + json.dumps({"type": "response.completed", "response": body}) + "\n\n")
         body = {"model": "deepseek-flash", "choices": [{"message": {"content": json.dumps(output)}}],
                 "usage": {"prompt_tokens": 100, "prompt_cache_hit_tokens": 50, "completion_tokens": 15}}
         return httpx.Response(200, json=body)
@@ -167,7 +246,12 @@ def test_scripted_mcp_records_model_chat_actions_recovers_a_stale_vote_and_gets_
     path = tmp_path / "seat.jsonl"
     events = EventLog(path, mode="practice", match=MATCH_ID, seat=0, seat_id="seat0")
     monkeypatch.setattr(console_worker, "SEAT_LOG", events)
-    provider = console_worker.RecordedFlash("test-api-key", "deepseek-flash", transport=httpx.MockTransport(answer))
+    transport = httpx.MockTransport(answer)
+    if billing == "chatgpt_plan":
+        session = SimpleNamespace(access_token=lambda *_: "test-oauth-token")
+        provider = console_worker.RecordedChatGPT(session=session, transport=transport)
+    else:
+        provider = console_worker.RecordedFlash("test-api-key", "deepseek-flash", transport=transport)
     context = DecisionContext("session", None, "werewolf", "agent", 0)
     observed = ObservedGame(Game(), context, events)
     state = run_game(observed, context, console_worker.RecordedAgent(provider), sleep=lambda _: None)
@@ -177,12 +261,16 @@ def test_scripted_mcp_records_model_chat_actions_recovers_a_stale_vote_and_gets_
     calls = [row for row in rows if row["kind"] == "model"]
     assert len(calls) == (4 if night_phase else 3)
     assert {row["operation"] for row in calls} == {"message", "choose_action"}
-    assert all(row["usd_high"] > 0 for row in calls)
+    assert all(row["billing"] == billing and row["input"] == 100 for row in calls)
+    if billing == "chatgpt_plan":
+        assert all("usd_high" not in row for row in calls)
+    else:
+        assert all(row["usd_high"] > 0 for row in calls)
     exchanges = [row for row in rows if row["kind"] == "model_exchange"]
     assert len(exchanges) == len(calls)
     assert json.loads(exchanges[0]["response_text"])["decision"] == "send"
-    assert exchanges[0]["request"]["model"] == "deepseek-flash" and exchanges[0]["state_version"] == 3
-    assert "test-api-key" not in path.read_text() and "Authorization" not in path.read_text()
+    assert exchanges[0]["request"]["model"] == provider.model and exchanges[0]["state_version"] == 3
+    assert all(secret not in path.read_text() for secret in ("test-api-key", "test-oauth-token", "Authorization"))
     assert all(row["source"] == "model" for row in rows if row["kind"] == "decision")
     assert isinstance(sent[0]["content"], str)
     assert any("Late public chat" in str(p.get("recent_messages")) for p in payloads)
@@ -201,7 +289,7 @@ def test_scripted_mcp_records_model_chat_actions_recovers_a_stale_vote_and_gets_
 
 def test_textual_requires_second_confirmation_and_benchmark_only_reads(tmp_path):
     pytest.importorskip("textual")
-    from textual.widgets import Button, DataTable, Input, TabbedContent
+    from textual.widgets import Button, DataTable, Input, Select, TabbedContent
     from agent.testing_console import WerewolfConsole
 
     logs = tmp_path / "logs"
@@ -209,6 +297,14 @@ def test_textual_requires_second_confirmation_and_benchmark_only_reads(tmp_path)
     (logs / "werewolf-mini-replay.json").write_text(json.dumps({"summary": {
         "full": {"seer": {"n": 3, "wins": 2, "points": 2 / 3}},
     }}))
+    practice = logs / "console" / "practice-old"
+    practice.mkdir(parents=True)
+    identity = {"mode": "practice", "match": MATCH_ID, "seat_id": "old-seat", "seat": 0}
+    past = [
+        dict(identity, kind="snapshot", players=practice_roster("Strong")),
+        dict(identity, kind="result", role="villager", outcome="lost", course_points=0),
+    ]
+    (practice / "seat-old.jsonl").write_text("\n".join(map(json.dumps, past)))
     launches = []
 
     async def exercise():
@@ -217,6 +313,8 @@ def test_textual_requires_second_confirmation_and_benchmark_only_reads(tmp_path)
         async with app.run_test(size=(105, 31)) as pilot:
             tabs = app.query_one(TabbedContent)
             assert tabs.active == "practice-tab" and not launches
+            assert app.query_one("#model-provider", Select).value == "chatgpt"
+            assert app.query_one("#practice-seats", DataTable).get_row_at(0)[1] == "Strong"
             await pilot.click("#--content-tab-benchmark-tab")
             await pilot.pause()
             assert app.query_one("#benchmark-table", DataTable).row_count == 1
@@ -237,10 +335,10 @@ def test_textual_requires_second_confirmation_and_benchmark_only_reads(tmp_path)
             app.query_one("#practice-match", Input).value = MATCH_ID
             await pilot.pause()
             await pilot.click("#practice-start")
-            app.screen.query_one("#confirm-word", Input).value = "STRONG"
+            app.screen.query_one("#confirm-word", Input).value = "MEDIUM"
             await pilot.pause()
             assert app.screen.query_one("#confirm-start", Button).disabled
-            app.screen.query_one("#confirm-word", Input).value = "MEDIUM"
+            app.screen.query_one("#confirm-word", Input).value = "PRACTICE"
             await pilot.pause()
             await pilot.click("#confirm-start")
             assert launches[-1] == (("practice",), {"match_id": MATCH_ID})

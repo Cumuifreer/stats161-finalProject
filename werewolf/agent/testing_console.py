@@ -22,9 +22,10 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog, Static, TabbedContent, TabPane
+from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog, Select, Static, TabbedContent, TabPane
 
-from .console_events import EVENT_PREFIX, PHASE_NAMES, Redactor, private_file
+from .chatgpt_oauth import LOGIN, MODEL as GPT_MODEL
+from .console_events import EVENT_PREFIX, PHASE_NAMES, Redactor, practice_reference_tier, private_file
 from .console_worker import MODES, PROJECT, match_uuid
 
 
@@ -94,12 +95,20 @@ class Seat:
     tokens_out: int = 0
     low: float = 0
     high: float = 0
+    reference_tier: str | None = None
+    plan_calls: int = 0
 
     def price(self):
+        api_calls = self.calls - self.plan_calls
+        plan = "ChatGPT plan" if self.plan_calls else ""
+        if plan and not api_calls:
+            return plan
         if not self.known_usage:
-            return "Pending" if not self.calls else "Unknown"
-        suffix = "*" if self.calls != self.known_usage else ""
-        return f"${self.low:.6f}–${self.high:.6f}{suffix}"
+            api = "Unknown" if api_calls else "Pending"
+        else:
+            suffix = "*" if api_calls != self.known_usage else ""
+            api = f"${self.low:.6f}–${self.high:.6f}{suffix}"
+        return f"{api} · {plan}" if plan else api
 
     def update(self, row):
         kind = row["kind"]
@@ -112,6 +121,11 @@ class Seat:
             self.day, self.phase = row.get("day"), row.get("phase")
             if self.phase == "moving":
                 self.phase = row.get("sub_phase") or self.phase
+            self.reference_tier = row.get("reference_tier", self.reference_tier)
+        elif kind == "snapshot" and row.get("mode") == "practice":
+            tier = practice_reference_tier(row.get("players") or [], self.position)
+            if tier is not None:
+                self.reference_tier = tier
         elif kind == "result":
             self.status = "Finished"
             self.result = row.get("outcome") or "Unknown"
@@ -122,10 +136,13 @@ class Seat:
         elif kind == "model":
             self.calls += 1
             self.errors += bool(row.get("error"))
-            if "usd_high" in row:
-                self.known_usage += 1
+            if "input" in row and "output" in row:
                 self.tokens_in += row["input"]
                 self.tokens_out += row["output"]
+            if row.get("billing") == "chatgpt_plan":
+                self.plan_calls += 1
+            elif "usd_high" in row:
+                self.known_usage += 1
                 self.low += row["usd_low"]
                 self.high += row["usd_high"]
         elif kind in {"sdk_error", "policy_error", "error"}:
@@ -212,7 +229,7 @@ class ConfirmStart(ModalScreen[bool]):
     def __init__(self, mode):
         super().__init__()
         self.mode = mode
-        self.word = "TOURNAMENT" if mode == "tournament" else "MEDIUM"
+        self.word = "TOURNAMENT" if mode == "tournament" else "PRACTICE"
 
     def compose(self):
         with Vertical(id="confirm-dialog"):
@@ -220,8 +237,8 @@ class ConfirmStart(ModalScreen[bool]):
                 yield Static("Connect to official Werewolf Tournament?")
                 yield Static("The agent will play assigned 14-seat rounds. The platform clock continues if the runner stops.")
             else:
-                yield Static("Attach to one 7-seat Medium Practice match?")
-                yield Static("Confirm you selected Medium in the browser. Model calls use your DeepSeek account.")
+                yield Static("Attach to this 7-seat Practice match?")
+                yield Static("The browser sets the difficulty. Model calls use the selected provider.")
             yield Input(placeholder=f"Type {self.word}", id="confirm-word")
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel-start")
@@ -251,6 +268,9 @@ class WerewolfConsole(App):
     CSS = """
     Screen { layout: vertical; }
     #status, #location { height: auto; padding: 0 1; }
+    #model-controls { height: auto; margin: 0 1; }
+    #model-provider { width: 42; }
+    #model-login-hint { width: 1fr; height: auto; margin: 1 0 0 1; }
     #location { color: $text-muted; }
     TabbedContent { height: 1fr; }
     TabPane { padding: 0 1; height: 1fr; }
@@ -277,10 +297,14 @@ class WerewolfConsole(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static("Idle · DeepSeek Flash", id="status", markup=False)
+        yield Static("Idle", id="status", markup=False)
+        with Horizontal(id="model-controls"):
+            yield Select(((f"{GPT_MODEL} · ChatGPT OAuth", "chatgpt"), ("DeepSeek Flash", "deepseek")),
+                         value="chatgpt", allow_blank=False, id="model-provider")
+            yield Static(f"Sign in first: {LOGIN}", id="model-login-hint", markup=False)
         with TabbedContent(initial="practice-tab"):
             for mode, heading, guide in (
-                ("practice", "Medium · 7 seats", "Create one Medium Practice match in the browser and paste its Match ID."),
+                ("practice", "Practice · 7 seats", "Choose the difficulty in the browser and paste the Practice Match ID."),
                 ("testing", "Class rehearsal · 14 seats", "Create or join a 14-seat Testing match with a self-hosted seat."),
                 ("tournament", "Official tournament · 14 seats", "Start discovery through the confirmation dialog when you are ready to play assigned rounds."),
             ):
@@ -296,7 +320,7 @@ class WerewolfConsole(App):
                                      variant="warning" if mode == "tournament" else "success")
                         yield Button("Stop", id=f"{mode}-stop", variant="error", disabled=True)
                     if mode == "practice":
-                        yield Static("Platform budget: Testing dashboard. DeepSeek: USD estimate from returned tokens.",
+                        yield Static("Practice budget: Testing dashboard. Model usage is shown separately.",
                                      classes="hint")
                     yield Static("", id=f"{mode}-totals", classes="hint", markup=False)
                     yield DataTable(id=f"{mode}-seats", cursor_type="row", zebra_stripes=True)
@@ -314,8 +338,9 @@ class WerewolfConsole(App):
     def on_mount(self):
         for mode in MODES:
             self.query_one(f"#{mode}-seats", DataTable).add_columns(
-                "Match", "Seat", "Role", "State", "Day / Phase", "Result", "Course pt", "Platform",
-                "LLM", "Errors", "DeepSeek USD",
+                "Match", *(("Ref. tier",) if mode == "practice" else ()),
+                "Seat", "Role", "State", "Day / Phase", "Result", "Course pt", "Platform",
+                "LLM", "Errors", "Model usage",
             )
         self.query_one("#benchmark-table", DataTable).add_columns(
             "Run", "Variant", "Role", "Wins", "Pts/game", "Vote hit", "Wolf check", "Fallback",
@@ -345,7 +370,10 @@ class WerewolfConsole(App):
                                 row = json.loads(line)
                             except ValueError:
                                 continue
-                            if row.get("kind") not in {"snapshot", "model_exchange"}:
+                            kind = row.get("kind")
+                            if kind == "model_exchange" or (kind == "snapshot" and row.get("mode") != "practice"):
+                                continue
+                            if kind:
                                 self.apply_event(row, live=False)
                 except OSError:
                     continue
@@ -361,7 +389,8 @@ class WerewolfConsole(App):
             selected = table.cursor_row
             table.clear()
             table.add_rows([
-                (s.match[:12], s.position if s.position is not None else "—", s.role or "—", s.status,
+                (s.match[:12], *((s.reference_tier or "—",) if mode == "practice" else ()),
+                 s.position if s.position is not None else "—", s.role or "—", s.status,
                  f"{s.day or '—'} / {s.phase or '—'}", s.result or "—",
                  f"{s.points:+g}" if s.points is not None else "—",
                  str(s.platform) if s.platform is not None else "—",
@@ -374,7 +403,10 @@ class WerewolfConsole(App):
             net = sum(s.points for s in finished if s.points is not None)
             tally = f"{len(active)} active · {len(finished)} finished · {net:+g} course-equivalent points"
             detail = f" · {sum(s.tokens_in for s in seats.values()):,} in / {sum(s.tokens_out for s in seats.values()):,} out"
+            if plan_calls := sum(s.plan_calls for s in seats.values()):
+                detail += f" · {plan_calls} ChatGPT plan calls"
             self.query_one(f"#{mode}-totals", Static).update(tally + detail + "  (* partial cost)")
+        self.query_one("#model-provider", Select).disabled = self.job is not None
         for mode in MODES:
             self.query_one(f"#{mode}-start", Button).disabled = self.job is not None
             self.query_one(f"#{mode}-stop", Button).disabled = self.job is None or self.job.mode != mode or self.job.stop_at is not None
@@ -482,7 +514,8 @@ class WerewolfConsole(App):
             self.notify("Paste the Match ID from the dashboard first.", severity="warning")
             return
         folder = self.project / "logs" / "console" / f"{mode}-{datetime.now():%Y%m%d-%H%M%S-%f}"
-        args = [mode, "--env-file", str(self.env_file)]
+        provider = self.query_one("#model-provider", Select).value
+        args = [mode, "--provider", str(provider), "--env-file", str(self.env_file)]
         if match_id:
             args.extend(["--match-id", match_id])
         if check:
@@ -490,7 +523,7 @@ class WerewolfConsole(App):
         else:
             args.extend(["--run-dir", str(folder)])
             if mode == "practice":
-                args.append("--medium")
+                args.append("--confirm-practice")
             if mode == "tournament":
                 args.append("--confirm-tournament")
         try:

@@ -22,8 +22,11 @@ from altruagent.supervisor import TESTING, TOURNAMENT, _MP_CONTEXT, run_tourname
 from altruagent.worker import run_tournament_worker
 
 from .agent import MyAgent
+from .chatgpt_oauth import LOGIN, MODEL as GPT_MODEL, Session
+from .chatgpt_provider import ChatGPTProvider
 from .console_events import EventLog, ObservedGame, Redactor, flash_usage
 from .deepseek_provider import DeepSeekProvider
+from examples.llm.providers import ProviderError
 
 PROJECT = Path(__file__).resolve().parents[1]
 CONTROL_URL = "https://api.altruagent-game.com"
@@ -31,8 +34,10 @@ DEEPSEEK_URL = "https://api.deepseek.com"
 MODES = ("practice", "testing", "tournament")
 SEAT_COUNTS = {"practice": 7, "testing": 14, "tournament": 14}
 MODEL = "deepseek-flash"
+PROVIDERS = ("deepseek", "chatgpt")
 RUN_DIRECTORY = "WEREWOLF_CONSOLE_RUN"
 MODE_ENV = "WEREWOLF_CONSOLE_MODE"
+PROVIDER_ENV = "WEREWOLF_CONSOLE_PROVIDER"
 SEAT_LOG: EventLog | None = None
 
 
@@ -87,18 +92,34 @@ class ConsoleAssignments(OfficialAgentClient):
         return rows
 
 
+def _record_exchange(provider, operation, request, response_text, error):
+    if SEAT_LOG:
+        SEAT_LOG.emit("model_exchange", publish=False, operation=operation, request=request,
+                      response_text=response_text, error=error, **getattr(provider, "decision_state", {}))
+
+
 class RecordedFlash(DeepSeekProvider):
+    on_exchange = _record_exchange
+
     def on_usage(self, operation, elapsed, status, response, error):
         if SEAT_LOG:
             extra = flash_usage(response)
             SEAT_LOG.emit("model", operation=operation, model=response.get("model") or self.model,
-                          elapsed=round(elapsed, 3), status=status, error=error, **extra)
+                          billing="deepseek_api", elapsed=round(elapsed, 3), status=status, error=error, **extra)
 
 
-    def on_exchange(self, operation, request, response_text, error):
+class RecordedChatGPT(ChatGPTProvider):
+    on_exchange = _record_exchange
+
+    def on_usage(self, operation, elapsed, status, response, error):
         if SEAT_LOG:
-            SEAT_LOG.emit("model_exchange", publish=False, operation=operation, request=request,
-                          response_text=response_text, error=error, **getattr(self, "decision_state", {}))
+            usage = response.get("usage") or {}
+            input_tokens, output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
+            tokens = {"input": input_tokens, "output": output_tokens} if all(
+                type(value) is int and value >= 0 for value in (input_tokens, output_tokens)
+            ) else {}
+            SEAT_LOG.emit("model", operation=operation, model=response.get("model") or self.model,
+                          billing="chatgpt_plan", elapsed=round(elapsed, 3), status=status, error=error, **tokens)
 
 
 class RecordedAgent(MyAgent):
@@ -142,6 +163,8 @@ class RecordedAgent(MyAgent):
 
 
 def create_recorded_agent():
+    if os.environ.get(PROVIDER_ENV) == "chatgpt":
+        return RecordedAgent(RecordedChatGPT())
     return RecordedAgent(RecordedFlash(os.environ["DEEPSEEK_API_KEY"], MODEL, base_url=DEEPSEEK_URL))
 
 
@@ -202,9 +225,11 @@ def models_check(key):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=MODES)
+    parser.add_argument("--provider", choices=PROVIDERS, default="deepseek")
     parser.add_argument("--check", action="store_true", help="Authenticate and list assignments and models only")
     parser.add_argument("--match-id")
-    parser.add_argument("--medium", action="store_true", help="Confirm the selected match was created as Medium")
+    parser.add_argument("--confirm-practice", action="store_true", help="Confirm the selected Practice match")
+    parser.add_argument("--medium", dest="confirm_practice", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--confirm-tournament", action="store_true")
     parser.add_argument("--env-file", type=Path, default=PROJECT / ".env")
     parser.add_argument("--run-dir", type=Path)
@@ -219,16 +244,21 @@ def main(argv=None):
             parser.error("Tournament requires an explicit confirmation and uses only assigned tournament games")
     elif not args.check and not args.match_id:
         parser.error("A dashboard Match ID is required")
-    if args.mode == "practice" and not args.check and not args.medium:
-        parser.error("Confirm that the selected Practice match is Medium")
+    if args.mode == "practice" and not args.check and not args.confirm_practice:
+        parser.error("Use --confirm-practice to confirm the selected Practice match")
     if not args.check and not args.run_dir:
         parser.error("A log directory is required for live play")
 
     load_dotenv(args.env_file)
     os.environ["ALTRUAGENT_CONTROL_URL"] = CONTROL_URL
     key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-    if not key:
+    if args.provider == "deepseek" and not key:
         parser.error("Configure DEEPSEEK_API_KEY in the environment or the selected .env")
+    if args.provider == "chatgpt":
+        try:
+            Session().require_connection()
+        except (ValueError, OSError):
+            parser.error(f"Authorize ChatGPT plan usage. Run {LOGIN}")
     if not os.getenv("ALTRUAGENT_OFFICIAL_AGENT_KEY", "").strip():
         parser.error("Configure ALTRUAGENT_OFFICIAL_AGENT_KEY in the environment or the selected .env")
     sys.stdout = RedactedStream(sys.stdout, os.environ)
@@ -238,13 +268,20 @@ def main(argv=None):
         if args.check:
             with ConsoleAssignments(args.mode, args.match_id, events) as client:
                 client.assignments()
-            status = models_check(key)
+            if args.provider == "chatgpt":
+                available = ChatGPTProvider().model_available()
+                status = (f"{GPT_MODEL} available through ChatGPT OAuth" if available
+                          else f"{GPT_MODEL} not listed for this ChatGPT account")
+            else:
+                status = models_check(key)
+                available = status == "DeepSeek Flash available"
             events.emit("preflight", status=status)
-            return int(status != "DeepSeek Flash available")
+            return int(not available)
 
         args.run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.environ[RUN_DIRECTORY] = str(args.run_dir.resolve())
         os.environ[MODE_ENV] = args.mode
+        os.environ[PROVIDER_ENV] = args.provider
         if hasattr(signal, "SIGBREAK"):
             signal.signal(signal.SIGBREAK, signal.default_int_handler)
         events.emit("connection", status="Checking official assignment access")
@@ -255,6 +292,9 @@ def main(argv=None):
                                    log=lambda line: events.emit("system", message=line))
     except KeyboardInterrupt:
         events.emit("connection", status="Stopped")
+    except ProviderError as error:
+        events.emit("error", message=str(error))
+        return 1
     except (AltruAgentError, httpx.HTTPError, OSError, TypeError, ValueError) as error:
         events.emit("error", message=type(error).__name__, code=getattr(error, "error_code", None),
                     status=getattr(error, "status_code", None))

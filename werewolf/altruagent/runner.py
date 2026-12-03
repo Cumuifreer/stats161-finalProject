@@ -809,6 +809,7 @@ def run_game(
     config_fetched = False
     recover_discussion = context.game_type == "werewolf" and getattr(choose_action, "recover_discussion", False)
     discussion_day, discussion_cursor = None, -1
+    observed_discussion_day, first_discussion_seq = None, None
     terminated_discussion = None
     retry = _TransientRetry(sleep=sleep, now=now, log=log)
 
@@ -871,10 +872,17 @@ def run_game(
             continue
 
         if state.phase == _MESSAGING_PHASE:
+            window = ((state.raw.get("game_state") or {}).get("day"), state.state_version)
+            if recover_discussion:
+                if observed_discussion_day != window[0]:
+                    observed_discussion_day, first_discussion_seq = window[0], None
+                if state.new_messages:
+                    first_seq = min(msg.index for msg in state.new_messages)
+                    first_discussion_seq = (first_seq if first_discussion_seq is None
+                                            else min(first_discussion_seq, first_seq))
             decision = _validate_message_decision(
                 _invoke_message_decision(message_decision_fn, state, context)
             )
-            window = ((state.raw.get("game_state") or {}).get("day"), state.state_version)
             if recover_discussion and decision is TERMINATE_MESSAGING and window == terminated_discussion:
                 state = wait(state, _last_message_seq(state))
                 continue
@@ -914,6 +922,10 @@ def run_game(
                     continue
                 raise
             retry.succeeded()
+            if recover_discussion and isinstance(sent := result.get("message"), dict):
+                seq = sent.get("seq")
+                if result.get("accepted") is True and type(seq) is int:
+                    first_discussion_seq = seq if first_discussion_seq is None else min(first_discussion_seq, seq)
             if decision is TERMINATE_MESSAGING and result.get("accepted") is True:
                 terminated_discussion = window
             # send_message's own result already carries the post-call phase.
@@ -952,6 +964,7 @@ def run_game(
                     log("[werewolf] Discussion history unavailable. Using the observed chat.")
                 else:
                     visible = {m.index: m for m in state.new_messages}
+                    undated = []
                     for row in history:
                         if not isinstance(row, dict) or type(row.get("seq")) is not int:
                             continue
@@ -960,8 +973,14 @@ def run_game(
                             continue
                         message = Message.from_dict(row)
                         if not message.recipients or context.seat_position in message.recipients or message.sender == context.seat_position:
+                            if (day != 1 and message.index not in visible
+                                    and (observed_discussion_day != day or first_discussion_seq is None
+                                         or message.index < first_discussion_seq)):
+                                undated.append(message.index)
                             visible[message.index] = message
                     state.new_messages = [visible[seq] for seq in sorted(visible)]
+                    if undated:
+                        state.raw["_undated_discussion_seqs"] = undated
 
             decision = _validate_decision(
                 _invoke_decision(decision_fn, state, context), state.legal_actions

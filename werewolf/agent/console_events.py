@@ -22,6 +22,7 @@ ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ROLE = re.compile(r"^Your role:\s*(wolf|seer|villager)\b", re.I | re.M)
 CHECKS = re.compile(r"^Your investigations:[ \t]*(.*)$", re.I | re.M)
 CHECK_RESULT = re.compile(r"Player(\d+) is (wolf|villager)\b", re.I)
+REFERENCE_NAME = re.compile(r"Reference (Easy|Medium|Strong)(?: \(Player\d+, AWS\))?")
 PHASE_NAMES = {"day_vote": "Vote", "night_seer": "Investigation", "night_wolf": "Night action"}
 
 
@@ -110,6 +111,21 @@ def course_points(role, outcome):
     return int(outcome == "won")
 
 
+def practice_reference_tier(players, own_seat):
+    """Infer the reference tier from a complete 7-seat Practice roster."""
+    names = {p.get("position"): p.get("name") for p in players if isinstance(p, dict)}
+    if set(names) != set(range(7)) or own_seat not in names:
+        return None
+    tiers = set()
+    for seat, name in names.items():
+        if seat != own_seat:
+            match = REFERENCE_NAME.fullmatch(str(name or ""))
+            if match is None:
+                return None
+            tiers.add(match[1])
+    return next(iter(tiers)) if len(tiers) == 1 else None
+
+
 class ObservedGame:
     """Observe the SDK session without changing its calls, returns, or recovery."""
 
@@ -168,12 +184,17 @@ class ObservedGame:
                 if self.checks.get(seat) != result:
                     self.checks[seat] = result
                     self.events.emit("check", day=self.day, target=int(seat), result=result)
-        status = (state.status, state.phase, self.phase, self.role, self.day, bool(state.raw.get("eliminated")))
+        players = state.raw.get("players") or []
+        eliminated = bool(state.raw.get("eliminated"))
+        practice = self.events.identity.get("mode") == "practice"
+        tier = practice_reference_tier(players, self.context.seat_position) if practice else None
+        status = (state.status, state.phase, self.phase, self.role, self.day, eliminated, tier)
         if status != self.public_status:
             self.public_status = status
             self.events.emit("state", status=state.status, phase=state.phase, sub_phase=self.phase,
-                             day=self.day, role=self.role, eliminated=status[-1],
-                             discussion_seconds=state.raw.get("messaging_seconds_left"))
+                             day=self.day, role=self.role, eliminated=eliminated,
+                             discussion_seconds=state.raw.get("messaging_seconds_left"),
+                             **({"reference_tier": tier} if practice else {}))
         self._messages(state.new_messages)
         if self.version != state.state_version:
             self.version = state.state_version
@@ -181,7 +202,7 @@ class ObservedGame:
                              phase=state.phase, observation=state.observation, legal=self.legal,
                              public=public,
                              players=[{"position": p.get("position"), "name": p.get("name")}
-                                      for p in state.raw.get("players") or [] if isinstance(p, dict)])
+                                      for p in players if isinstance(p, dict)])
         for death in public.get("dead") or []:
             if isinstance(death, dict) and (player := death.get("player")) and player not in self.deaths:
                 self.deaths.add(player)

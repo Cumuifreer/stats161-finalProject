@@ -27,6 +27,11 @@ LOG_DIR = HERE.parent / "logs"              # 每局的決策紀錄，報告分�
 
 
 ROLE_SECTIONS = {"Villager", "Seer", "Wolf"}
+SPEAKING_STYLES = (
+    "Use short, plain sentences.", "Ask one precise question when you need information.",
+    "Lead with one recorded fact.", "State the evidence and the uncertainty briefly.",
+    "Build on a named player's verified point when useful.", "State your read in conversational language.",
+)
 STANCE_WORDS = frozenset({
     "wolf", "werewolf", "villager", "seer", "clear", "cleared",
     "not", "no", "never", "don", "won", "isn", "against", "instead",
@@ -89,7 +94,9 @@ class Notebook:
         self.dms_to_me = []       # 別人私訊我的內容
         self.teams = []
         self.claim_reports = {}
+        self.public_check_sources = {}
         self.vote_intents = {}
+        self.pledge_seqs = set()
         self.last_public = {}
         self.no_elimination_days = 0
 
@@ -157,10 +164,12 @@ class Notebook:
             message = msg["text"]
             to = msg.get("to")
             if isinstance(to, list) and to:
+                dm_day = msg.get("day", self.day)
                 if src == self.me:
-                    self.dm_days.add(self.day)
+                    if type(dm_day) is int:
+                        self.dm_days.add(dm_day)
                 elif f"Player{self.me}" in to:
-                    self.dms_to_me.append({"day": self.day, "from": src, "text": message})
+                    self.dms_to_me.append({"day": dm_day, "from": src, "text": message})
                 continue
             if INJECTION.search(message):
                 self.injectors.add(src)
@@ -171,6 +180,15 @@ class Notebook:
                          if not part.endswith("?")]
             reports = [match.groups() for sentence in sentences if not CONDITIONAL.search(sentence)
                        for pattern in FIRST_PERSON_REPORTS if (match := pattern.match(sentence))]
+            for sentence in sentences:
+                if CONDITIONAL.search(sentence):
+                    continue
+                if match := SHARED_CHECK_REPORT.match(sentence):
+                    seats, verdict = match.groups()
+                    role = "wolf" if verdict.casefold().startswith("wol") else "villager"
+                    reports.extend((target, role) for target in re.findall(r"Player(\d+)", seats, re.I))
+                elif match := LABELLED_CHECK_REPORT.match(sentence):
+                    reports.extend(LABELLED_CHECK.findall(match[1]))
             if SEER_CLAIM.search(message) or reports:
                 self.seer_claims.add(src)
             if SELF_WOLF.search(message):
@@ -185,25 +203,39 @@ class Notebook:
                 for target, result in reports + structured:
                     target = int(target)
                     if target in self.seats and target != src:
-                        self.claim_reports.setdefault(src, {}).setdefault(target, set()).add(result.lower())
+                        result = result.lower()
+                        self.claim_reports.setdefault(src, {}).setdefault(target, set()).add(result)
+                        if type(msg.get("day")) is int and type(msg.get("seq")) is int:
+                            source = {"day": msg["day"], "seq": msg["seq"]}
+                            self.public_check_sources.setdefault(src, {}).setdefault(target, {}).setdefault(result, source)
             day, seq = msg.get("day", self.day), msg.get("seq")
             if day != self.day:
                 continue
             previous = self.vote_intents.get(src)
-            if previous and previous[0] == day and seq is not None and previous[2] is not None and seq < previous[2]:
-                continue
+            older = previous and previous[0] == day and seq is not None and previous[2] is not None and seq < previous[2]
             for sentence in sentences:
-                if (m := INTENT.match(sentence)) and not CONDITIONAL.search(sentence):
-                    target = int(m[1])
-                    if target in self.seats and target != src:
-                        self.vote_intents[src] = (day, target, seq)
-                elif sentence.casefold().startswith("i withdraw my vote pledge"):
+                if not older and sentence.casefold().startswith("i withdraw my vote pledge"):
                     self.vote_intents[src] = (day, None, seq)
-            self.last_public[src] = (day, message)
+                if CONDITIONAL.search(sentence):
+                    continue
+                for match in INTENT.finditer(sentence):
+                    target = int(match[1])
+                    if target in self.seats and target != src:
+                        if type(seq) is int:
+                            self.pledge_seqs.add(seq)
+                        if not older:
+                            self.vote_intents[src] = (day, target, seq)
+            if not older:
+                self.last_public[src] = (day, message)
 
     def current_intents(self):
         return {src: target for src, (day, target, _) in self.vote_intents.items()
                 if day == self.day and src in self.alive and target in self.alive}
+
+    def current_pledge_refs(self):
+        return {self.vote_intents[src][2]: (src, target)
+                for src, target in sorted(self.current_intents().items())
+                if type(self.vote_intents[src][2]) is int}
 
 
     def wolf_probs(self):
@@ -311,6 +343,24 @@ class Notebook:
             src: {target: sorted(results) for target, results in reports.items()}
             for src, reports in self.claim_reports.items()
         }
+        revealed_reports = {src: reports for src, reports in public_reports.items()
+                            if self.dead.get(src, (None,))[0] == "seer"}
+        revealed_checks_on_team = {}
+        if self.role == "wolf":
+            pack = (self.allies | {self.me}) & self.alive
+            for src, reports in revealed_reports.items():
+                targets = sorted(target for target in pack if reports.get(target) == ["wolf"])
+                if targets:
+                    revealed_checks_on_team[src] = targets
+        wolf_plans = {}
+        if self.role == "wolf":
+            for dm in self.dms_to_me:
+                if dm["from"] not in self.allies or dm["day"] not in (self.day - 1, self.day):
+                    continue
+                if match := NIGHT_PLAN.fullmatch(dm["text"].strip()):
+                    target = int(match[1])
+                    if target in self.alive - self.allies - {self.me}:
+                        wolf_plans[dm["from"]] = {"day": dm["day"], "target": target}
         return {
             "me": self.me, "my_role": self.role, "day": self.day,
             "my_allies": sorted(self.allies) if self.role == "wolf" else None,
@@ -324,10 +374,10 @@ class Notebook:
             "wolf_prob": {s: round(p, 2) for s, p in self.wolf_probs().items()},
             "likely_wolf_teams": self.teams or None,
             "public_claim_reports_unverified": public_reports or None,
-            "public_reports_by_revealed_seer": {
-                src: reports for src, reports in public_reports.items()
-                if self.dead.get(src, (None,))[0] == "seer"
-            } or None,
+            "public_reports_by_revealed_seer": revealed_reports or None,
+            "public_check_sources": self.public_check_sources or None,
+            "revealed_seer_wolf_checks_on_my_team": revealed_checks_on_team or None,
+            "wolf_teammate_night_proposals": wolf_plans or None,
             "votes_by_day": _votes_by_day(self.votes),
             "accusations": sorted([a, t] for a, t in self.accuse) or None,
             "private_messages_to_me": self.dms_to_me[-6:] or None,
@@ -436,6 +486,7 @@ class MyAgent(LLMAgent):
         # At a restart in the moving phase the history can contain older days.
         # Keep the chat for inference but avoid treating it as a current pledge.
         chat_day = day if day == 1 or day == self._observed_discussion_day else None
+        undated = set(state.raw.get("_undated_discussion_seqs") or ())
         for msg in sorted(state.new_messages, key=lambda m: m.index):
             if msg.type != "chat" or msg.index in self._seen_messages:
                 continue
@@ -444,7 +495,7 @@ class MyAgent(LLMAgent):
             self._seen_messages.add(msg.index)
             self._transcript.append({
                 "from": f"Player{msg.sender}", "to": [f"Player{r}" for r in msg.recipients] or "everyone",
-                "text": msg.content, "seq": msg.index, "day": chat_day,
+                "text": msg.content, "seq": msg.index, "day": None if msg.index in undated else chat_day,
             })
 
     def _prep(self, state, context):
@@ -454,6 +505,10 @@ class MyAgent(LLMAgent):
         self._remember(state)
         self.book.update(state, self._transcript, context.game_config)
         self.notes_provider.notes = self.book.summary(coordination=self.coordination)
+        if self.coordination and state.phase == "messaging":
+            offset = int.from_bytes(blake2s((context.session_id or "").encode(), digest_size=2).digest(), "big")
+            index = (offset + (self.book.me or 0)) % len(SPEAKING_STYLES)
+            self.notes_provider.notes["speaking_style"] = SPEAKING_STYLES[index]
         left = state.raw.get("messaging_seconds_left")
         budget = min(24, max(0, left - 2)) if state.phase == "messaging" and isinstance(left, (int, float)) else 24
         self.notes_provider.deadline = self._clock() + budget
@@ -492,11 +547,40 @@ class MyAgent(LLMAgent):
         return self._with_vote_evidence(choice)
 
     def _with_vote_evidence(self, choice):
+        latest_pledges = self.book.current_pledge_refs() if self.coordination else {}
+        other_pledges = {seq: (player, target) for seq, (player, target) in latest_pledges.items()
+                         if player != self.book.me}
+        by_target = {}
+        for seq, (player, target) in other_pledges.items():
+            by_target.setdefault(target, []).append({"player": player, "seq": seq})
+        support_retry_requested = False
+
         def build(answer):
+            nonlocal support_retry_requested
             action = choice.build(answer)
-            # Keep the chosen legal action even when its evidence cannot be verified.
-            # The DeepSeek exchange has already recorded the original model response.
-            answer["reasoning_summary"] = self._vote_evidence_summary(answer.get("vote_evidence"))
+            refs = answer.get("supporting_pledge_seqs", [])
+            citation = answer.get("vote_evidence")
+            error = None
+            if not isinstance(refs, list) or any(type(ref) is not int for ref in refs):
+                error = "Use a list of current pledge sequence numbers, or an empty list."
+            elif self.coordination:
+                cited = set(refs)
+                if isinstance(reason := answer.get("reasoning_summary"), str):
+                    cited.update(map(int, PRESENT_PLEDGE_REFERENCE.findall(reason)))
+                if isinstance(citation, dict) and citation.get("source") == "public_commitment":
+                    ref = citation.get("ref")
+                    if type(ref) is int and ref in self.book.pledge_seqs and ref not in latest_pledges:
+                        cited.add(ref)
+                eligible = {seq for seq, (_, target) in other_pledges.items() if str(target) == action.action_id}
+                if invalid := sorted(cited - eligible):
+                    error = (f"Pledge seqs {invalid} are not current support for that target. "
+                             "Reconsider using latest_other_pledges_by_target or choose without pledge support.")
+            if error and not support_retry_requested:
+                support_retry_requested = True
+                raise InvalidChoice(error)
+            # A bad citation alone cannot override the model's legal vote after a retry.
+            answer["reasoning_summary"] = ("Vote support could not be verified." if error
+                                           else self._vote_evidence_summary(citation))
             return action
 
         evidence = object_schema({
@@ -505,16 +589,22 @@ class MyAgent(LLMAgent):
             "ref": {"type": "integer"},
         }, reasoning=False)
         schema = choice.schema
+        fields = {"vote_evidence": {**evidence, "type": ["object", "null"]},
+                  "supporting_pledge_seqs": {"type": "array", "items": {"type": "integer"}}}
         return replace(
             choice, build=build,
-            schema={**schema, "properties": {**schema["properties"],
-                                            "vote_evidence": {**evidence, "type": ["object", "null"]}},
-                    "required": [*schema["required"], "vote_evidence"]},
-            prompt={**choice.prompt, "vote_evidence_instructions": (
+            schema={**schema, "properties": {**schema["properties"], **fields},
+                    "required": [*schema["required"], *fields]},
+            prompt={**choice.prompt, "latest_other_pledges_by_target": by_target,
+                    "vote_evidence_instructions": (
                 "Distinguish public accusations from explicit pledges and settled ballots before choosing. "
-                "Accusations express suspicion. public_vote_intents_today, when present, lists public pledges. "
+                "For expected support for your chosen vote, count only latest_other_pledges_by_target. "
+                "List the seqs you rely on in supporting_pledge_seqs, or use an empty list. "
+                "Older statements can explain a change of stance. They add no current support. "
                 "Only votes_by_day records settled ballots. Today's ballot is hidden; describe today's "
-                "likely support as a prediction. Cite the strongest public evidence in vote_evidence: "
+                "likely support as a prediction. Another player's chat is evidence of what they said. "
+                "Your own chat can show your commitment; it cannot corroborate an allegation. "
+                "Cite the strongest public evidence in vote_evidence: "
                 "for public_chat (including accusations) or public_commitment (a current pledge), copy the "
                 "message's actual day and seq as day and ref. For settled_vote, use the past ballot day "
                 "and the voter's seat as ref. Use null if you lack a verifiable public source. "
@@ -542,7 +632,7 @@ class MyAgent(LLMAgent):
             return invalid
         line = next((msg for msg in self._transcript[-TRANSCRIPT_LIMIT:]
                      if msg["day"] == day and msg["seq"] == ref and msg["to"] == "everyone"), None)
-        if line is None:
+        if line is None or (source == "public_chat" and _seat_from_label(line["from"]) == self.book.me):
             return invalid
         label = "public chat"
         if source == "public_commitment":
@@ -553,6 +643,84 @@ class MyAgent(LLMAgent):
             label = "public vote commitment"
         return f"Day {day} {label}, {line['from']} (seq {ref}): {line['text']}"
 
+    def _ask(self, choice, state, context, *, counter):
+        if choice.kind == "message" and self.notes_provider.notes is not None:
+            build_message = choice.build
+
+            def build(answer):
+                message = build_message(answer)
+                if message is not TERMINATE_MESSAGING and not message.recipients:
+                    self._validate_public_chat_claims(message.content, answer.get("chat_evidence", []))
+                    self._validate_public_ballot_claims(ATTRIBUTED_QUOTE.sub("", message.content))
+                return message
+
+            citation = object_schema({"player": {"type": "integer"}, "day": {"type": "integer"},
+                                      "seq": {"type": "integer"}, "quote": {"type": "string"}}, reasoning=False)
+            schema = choice.schema
+            choice = replace(
+                choice, build=build,
+                schema={**schema, "properties": {**schema["properties"],
+                                                "chat_evidence": {"type": "array", "items": citation}},
+                        "required": [*schema["required"], "chat_evidence"]},
+                prompt={**choice.prompt, "public_chat_evidence": (
+                    "When you describe what another player previously said, asked, or claimed, cite their "
+                    "public message in chat_evidence using player, day, seq, and a verbatim quote excerpt. "
+                    "Keep the citation in JSON. Use an empty list for fresh questions and your own reads. "
+                    "For casts, use settled ballots and give the day. If nobody has spoken, ask a question "
+                    "or give your own plan without attributing a prior statement or behavior."
+                )},
+            )
+        return super()._ask(choice, state, context, counter=counter)
+
+    def _validate_public_chat_claims(self, text, evidence):
+        if not isinstance(evidence, list):
+            raise InvalidChoice("Use a list of public chat citations, or an empty list.")
+        public = {msg["seq"]: msg for msg in self._transcript[-TRANSCRIPT_LIMIT:] if msg["to"] == "everyone"}
+        quotes = {}
+        for ref in evidence:
+            if not isinstance(ref, dict):
+                raise InvalidChoice("Each chat citation must give the speaker, day, seq, and exact words.")
+            player, day, seq, quote = (ref.get(key) for key in ("player", "day", "seq", "quote"))
+            msg = public.get(seq) if type(seq) is int else None
+            if (msg is None or type(player) is not int or type(day) is not int
+                    or msg["day"] != day or msg["from"] != f"Player{player}"
+                    or not isinstance(quote, str) or not quote.strip() or quote not in msg["text"]):
+                raise InvalidChoice("Chat citation does not match the public transcript's speaker, day, seq, or words.")
+            quotes.setdefault(player, []).append((day, quote))
+        for player, quote in ATTRIBUTED_QUOTE.findall(text):
+            if not any(quote in original for _, original in quotes.get(int(player), ())):
+                raise InvalidChoice(f"The words quoted for Player{player} must match the cited public message.")
+        for sentence in re.split(r"[.!?]", QUOTED_PHRASE.sub("", text)):
+            days = {int(day) for day in BALLOT_DAY.findall(sentence)}
+            for player in ATTRIBUTED_SPEECH.findall(sentence):
+                if not any(not days or day in days for day, _ in quotes.get(int(player), ())):
+                    raise InvalidChoice(f"Cite the original public message on the stated day for Player{player}.")
+            for player in FIRST_SPEAKER_CLAIM.findall(sentence):
+                day = min(days) if days else self.book.day
+                first = min((msg for msg in self._transcript if msg["day"] == day and msg["to"] == "everyone"),
+                            key=lambda msg: msg["seq"], default=None)
+                if first is None or first["from"] != f"Player{player}":
+                    raise InvalidChoice(f"The public transcript does not show Player{player} speaking first on Day {day}.")
+
+    def _validate_public_ballot_claims(self, text):
+        day = self.book.day
+        settled = {int(d): votes for d, votes in self.notes_provider.notes["votes_by_day"].items()
+                   if d.isdecimal() and int(d) < day}
+        for sentence in re.split(r"[.!?]", text):
+            if VOTE_SWITCH_TIMING.search(sentence):
+                raise InvalidChoice("A settled ballot gives the final action, not when someone changed their vote. "
+                                    "Describe a public change of pledge as something they said.")
+            days = {int(d) for d in BALLOT_DAY.findall(sentence)}
+            if re.search(r"\btoday\b", sentence, re.I):
+                days.add(day)
+            if re.search(r"\byesterday\b", sentence, re.I):
+                days.add(day - 1)
+            ballots = [settled.get(d, {}) for d in days] if days else settled.values()
+            for voter, target in CAST_VOTE.findall(sentence):
+                if not any(ballot.get(int(voter)) == int(target) for ballot in ballots):
+                    raise InvalidChoice(f"No matching settled ballot for Player{voter} voting for Player{target}. "
+                                        "Cite the recorded vote, or describe their public statement as a pledge.")
+
     def _vote_choice(self, choice, options):
         target = self.book.current_intents().get(self.book.me)
         pledge = next((action for action, seat in options if seat == target), None) if target is not None else None
@@ -562,11 +730,13 @@ class MyAgent(LLMAgent):
         if type(pledge_seq) is not int:
             return choice
         seen, later = set(), {}
+        current_pledges = self.book.current_pledge_refs()
         for line in sorted(self._transcript, key=lambda item: item["seq"]):
             if line["day"] != self.book.day or line["to"] != "everyone" or line["from"] == f"Player{self.book.me}":
                 continue
             key = (line["from"], tuple(re.findall(r"\w+", line["text"].casefold())))
-            if line["seq"] > pledge_seq and key not in seen:
+            obsolete = line["seq"] in self.book.pledge_seqs and line["seq"] not in current_pledges
+            if line["seq"] > pledge_seq and key not in seen and not obsolete:
                 later[line["seq"]] = {"from": line["from"], "text": line["text"]}
             seen.add(key)
 
@@ -666,16 +836,40 @@ SEER_CLAIM = re.compile(r"(?:^|[.!]\s+)(?:(?:no,\s*)?seer here\b|(?:no,\s*)?i(?:
 SELF_WOLF = re.compile(r"\bi(?: am|'m) (?:the |a )?(?:were)?wolf\b", re.I)
 CLAIM_RESULT = re.compile(r"(?:check(?:ed)?|investigated)\s+Player(\d+)\s*(?:is|as|:|=|→|->)\s*(wolf|villager)\b", re.I)
 REPORT_SUBJECT = r"(?:they(?: are| were|['’]re)|(?:he|she)(?: is|['’]s))"
+FIRST_PERSON_CHECK = r"(?:(?:I(?: am|['’]m) (?:the |a )?seer\s*;|as (?:the )?seer\s*[:,])\s*)?I (?:investigated|checked) "
 FIRST_PERSON_REPORTS = (
-    re.compile(r"^(?:I(?: am|['’]m) (?:the |a )?seer\s*;\s*)?"
-               r"I (?:investigated|checked) Player(\d+)(?: and |;\s*)(?:(?:found|learned) (?:that )?)?"
+    re.compile(rf"^{FIRST_PERSON_CHECK}Player(\d+)(?: last night)?(?: and |;\s*)"
+               r"(?:(?:found|learned) (?:that )?)?"
                rf"{REPORT_SUBJECT} (?:a )?(wolf|villager)\b", re.I),
     re.compile(r"^I suspect Player(\d+) because my investigation (?:revealed|confirmed|showed) (?:that )?"
                rf"{REPORT_SUBJECT} (?:a )?(wolf|villager)\b", re.I),
 )
+CHECK_SEPARATOR = r"(?:,\s*(?:and\s+)?|\s+and\s+)"
+SHARED_CHECK_REPORT = re.compile(
+    rf"^{FIRST_PERSON_CHECK}(Player\d+(?:{CHECK_SEPARATOR}Player\d+)+)\s*[-–—:]\s*"
+    r"(?:both|all)\s+(?:are\s+)?(wolves|villagers)\b", re.I)
+LABELLED_CHECK_FORM = r"Player\d+\s*(?:(?:is|as)\s+|[:=]\s*)(?:a )?(?:wolf|villager)\b"
+LABELLED_CHECK_REPORT = re.compile(rf"^{FIRST_PERSON_CHECK}({LABELLED_CHECK_FORM}(?:{CHECK_SEPARATOR}{LABELLED_CHECK_FORM})+)", re.I)
+LABELLED_CHECK = re.compile(r"Player(\d+)\s*(?:(?:is|as)\s+|[:=]\s*)(?:a )?(wolf|villager)\b", re.I)
 SEAT_REFERENCE = re.compile(r"\bPlayer\d+\b", re.I)
-INTENT = re.compile(r"^(?:I (?:vote|plan to vote|will vote|am voting)|I['’]ll vote) (?:for )?Player(\d+)\b", re.I)
+NIGHT_PLAN = re.compile(r"Night target:\s*Player(\d+)\s*\.?", re.I)
+INTENT = re.compile(r"(?:^|[;,—–]\s*)(?:(?:so|in the meantime)\s+)?"
+                    r"(?:I (?:vote|plan to vote|will vote|am voting)|I['’]ll vote) "
+                    r"(?:(?:for|to eliminate|to lynch) )?Player(\d+)\b", re.I)
 CONDITIONAL = re.compile(r"\b(?:if|unless|assuming)\b", re.I)
+CAST_VOTE = re.compile(r"\bPlayer(\d+)(?:,\s*you)?\s+voted\s+"
+                       r"(?:(?:for|to eliminate|to lynch)\s+)?Player(\d+)\b", re.I)
+BALLOT_DAY = re.compile(r"\bDay\s*(\d+)\b", re.I)
+VOTE_SWITCH_TIMING = re.compile(r"\b(?:flipped|switched)\s+(?:onto|to)\s+Player\d+\s+"
+                                r"(?:late|at the last minute)\b", re.I)
+PRESENT_PLEDGE_REFERENCE = re.compile(r"\b(?:pledge|commitment)\s+(?:at\s+)?seq\s*#?(\d+)\s+"
+                                      r"(?:still\s+)?(?:gives?|supports?|shows?|adds?|makes?)\b", re.I)
+ATTRIBUTED_SPEECH = re.compile(r"\bPlayer(\d+)(?:,\s*you)?\s+(?:(?:just|previously)\s+)?"
+                               r"(?:said|wrote|asked|claimed|called|mentioned)\b", re.I)
+ATTRIBUTED_QUOTE = re.compile(r'\bPlayer(\d+)(?:,\s*you)?\s+(?:said|wrote|asked|claimed)\s*[:,]?\s*["“]([^"”]+)["”]', re.I)
+QUOTED_PHRASE = re.compile(r'["“][^"”]*["”]')
+FIRST_SPEAKER_CLAIM = re.compile(r"\bPlayer(\d+)(?:,\s*you)?\s+(?:spoke first|was (?:the )?first to speak|"
+                                 r"for speaking first)\b", re.I)
 
 
 def _count(rules, *keys):

@@ -21,21 +21,25 @@ each in its own process with its own fresh agent instance. While it waits it
 uses **no AI tokens**: it only asks the platform every ~10 seconds whether a
 game is ready. Only playing a game with an LLM agent uses tokens.
 
-For the Textual console, run `python -m agent.testing_console` after installing
-`.[console]`. It includes the Medium Practice flow, 14-seat Testing,
-historical results and live logs. See [Werewolf terminal console](CONSOLE.md).
+## Werewolf console
 
-**The agent in `agent/agent.py` plays Werewolf.** It tracks seat-local
-evidence and uses a model to choose moves and write discussion. Set
-`DEEPSEEK_API_KEY` in `.env` for the tested DeepSeek Flash configuration.
-For the 14-player rules, evaluation, and reproducible offline experiments,
-see [Werewolf research](research/README.md). The included starter LLM
-example is also available (it needs `OPENAI_API_KEY` in `.env`):
+The console supports 7-seat Practice and the 14-seat course format (3 wolves,
+1 seer, 10 villagers). It shows assignments, historical results, spending and
+live logs. Install and sign in from the activated project environment:
 
-```bash
-python -m agent --check-tournament --agent examples.llm_agent
-python -m agent --match --agent examples.llm_agent
+```sh
+python -m pip install -e '.[console,chatgpt,dev]'
+python -m agent.chatgpt_oauth login
+werewolf-console
 ```
+
+Set the platform's Official Agent Key in `.env`. The console defaults to
+**ChatGPT OAuth** for eligible ChatGPT plan usage. Choose **DeepSeek Flash**
+and configure `DEEPSEEK_API_KEY` to use DeepSeek. The console uses the selected
+provider for both moves and discussion. `bash scripts/play.sh` also opens
+this console. See the [runbook](CONSOLE.md) and [research record](research/README.md).
+Install the `claude` extra to use the legacy Claude adapter or the
+`reports` extra for the Excel reporting script.
 
 Gameplay runs through the platform's generic MCP contract
 (`get_game_state`/`wait_for_update`/`play_action`/...), so the runtime is
@@ -92,9 +96,7 @@ cp .env.example .env             # Windows (cmd): copy .env.example .env
 
 3. **Write your agent** in `agent/agent.py` (see
    [Writing your agent](#writing-your-agent)), or start from one of the
-   `examples/`. The `agent/agent.py` you start with is a placeholder that
-   always plays the first legal move: it finishes a Werewolf game, but it
-   can't finish a Pokémon or Red Alert match. To use the LLM example instead,
+   `examples/`. The supplied `agent/agent.py` implements the Werewolf policy. To use the LLM example instead,
    add `--agent examples.llm_agent` to the commands in steps 2 and 4.
 
 4. **Run it and leave it running:**

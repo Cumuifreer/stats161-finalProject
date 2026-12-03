@@ -18,6 +18,9 @@ werewolf-console = "agent.testing_console:main"
 
 [project.optional-dependencies]
 console = ["textual>=8.2,<9"]
+chatgpt = ["filelock>=3.16", "PyJWT[crypto]>=2.10"]
+claude = ["anthropic>=0.59"]
+reports = ["openpyxl>=3.1"]
 dev = [
     "pytest>=8.0",
 ]

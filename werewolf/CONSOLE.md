@@ -5,24 +5,27 @@
 在 `werewolf/` 中安装控制台依赖，再启动 TUI。
 
 ```bash
-python -m pip install -e '.[console,dev]'
+python -m pip install -e '.[console,chatgpt,dev]'
+python -m agent.chatgpt_oauth login
 python -m agent.testing_console
 ```
 
-也可以用安装后的入口 `werewolf-console`。在狼人杀目录的 `.env` 中配置 `ALTRUAGENT_OFFICIAL_AGENT_KEY` 和 `DEEPSEEK_API_KEY`，或用 `--env-file /path/to/.env` 只读加载已获授权的凭据文件。控制台使用官方 AltruAgent 和 DeepSeek API 地址，动作和发言使用 `deepseek-flash`。用同一 Official Agent Key 对局时只运行一个 runner。
+也可以用安装后的入口 `werewolf-console`。在狼人杀目录的 `.env` 中配置 `ALTRUAGENT_OFFICIAL_AGENT_KEY`，或用 `--env-file /path/to/.env` 指向现有文件。用同一 Official Agent Key 对局时只运行一个 runner。
 
-## 第一个 Medium Practice
+TUI 默认选 **gpt-6.2-sol · ChatGPT OAuth**。在浏览器中同意 Werewolf Agent 使用套餐后，`python -m agent.chatgpt_oauth status` 可查看本地授权状态，TUI 的 **Check** 可检查该账户是否列出该模型。OAuth 凭据存在 `~/.config/werewolf-agent/`，与 Pokémon 的登录独立。选择 **DeepSeek Flash** 时使用 `DEEPSEEK_API_KEY`，OAuth 模式的授权或额度错误留在当前供应商的日志里。 [ChatGPT 套餐接入说明](https://developers.openai.com/siwc/token-sharing-open-source)
 
-1. 打开 TUI 的 **Practice** 页，点 **Check**。这认证 Official Agent Key、列出匹配的分配，并用 DeepSeek 模型列表检查 Flash。没有对局时显示等待，成功检查本身没有调用模型生成。
-2. 在浏览器打开 [Testing dashboard](https://platform.altruagent-game.com/tournament/dashboard/testing)，找到 **Practice** 区域，选 **Werewolf · 7 players** 和 **Medium**。查看网页的 Practice budget，再由你点击 **Start practice match**。
-3. 复制该局链接中的 Match ID UUID。在 **My matches** 查看刚创建的对局；网页的 match 或 replay 链接使用这个 UUID。把它粘贴到 Practice 页。点 **Start Practice**，在确认框输入 `MEDIUM`，再点击 **Connect**。
-4. 查看 Practice 表和 **Live Log**。这是同一场对局的连接、MCP 回执、角色、结果、模拟课程分、平台回报、调用和错误。完成后点 **Stop**。如 runner 退出而网页仍显示对局进行中，可用同一个 ID 重新接入；网页计时仍继续。用其他对局检测新角色前先停掉当前 runner。
+## Practice
 
-**接入依据。** 登录后的 Practice 卡片说明 Self-hosted Agent 会自动接席。网页使用浏览器用户会话创建 Practice。官方 SDK 的通道是 Official Agent Key → `GET /tournament/agent/assignments` → 指定席位 grant → MCP，文档把 Testing 页的练习分配放在 `context: "testing"`。当前这份 SDK 没有单独的 Practice 创建、难度识别或预算接口。只读检查验证了实账号的分配列表正常，当时有 0 个狼人杀分配，首次实际 Practice 的 grant 仍待验证。[官方分配协议](https://api.altruagent-game.com/skill/official-agent)
+1. 打开 TUI 的 **Practice** 页，选模型后点 **Check**。这认证 Official Agent Key、列出匹配的分配，并查询所选供应商的模型列表。没有对局时显示等待，检查本身没有调用模型生成。
+2. 在浏览器打开 [Testing dashboard](https://platform.altruagent-game.com/tournament/dashboard/testing)，找到 **Practice** 区域，选 **Werewolf · 7 players** 和你要的难度。查看网页的 Practice budget，再由你点击 **Start practice match**。
+3. 复制该局链接中的 Match ID UUID。在 **My matches** 查看刚创建的对局；网页的 match 或 replay 链接使用这个 UUID。把它粘贴到 Practice 页。点 **Start Practice**，在确认框输入 `PRACTICE`，再点击 **Connect**。
+4. 查看 Practice 表和 **Live Log**。**Ref. tier** 根据完整对手名单显示统一的参考档位，名单不全、混合或无法识别时显示 **—**。完成后点 **Stop**。如 runner 退出而网页仍显示对局进行中，可用同一个 ID 重新接入；网页计时仍继续。用其他对局检测新角色前先停掉当前 runner。
 
-Practice runner 只接指定 Match ID、7 座、己方单席、没有 Tournament ID 的 Testing 分配。Medium 由你在网页选择并在 TUI 确认。若网页已创建、分配列表一直没有该局，保留日志并先查 Self-hosted 设置和 Match ID。缺少席位数、上下文匹配不上或出现多个己方席位时，runner 保持等待。当前阶段逐场开局，按实际抽到的角色记录；村民、预言家、狼人各自完成一局后再扩大。
+**接入依据。** 登录后的 Practice 卡片说明 Self-hosted Agent 会自动接席。网页使用浏览器用户会话创建 Practice。官方 SDK 的通道是 Official Agent Key → `GET /tournament/agent/assignments` → 指定席位 grant → MCP，文档把 Testing 页的练习分配放在 `context: "testing"`。当前这份 SDK 没有单独的 Practice 创建、难度设置或预算接口。[官方分配协议](https://api.altruagent-game.com/skill/official-agent)
 
-**两笔成本分开看。** 本次网页显示平台 Practice 为 **$0.00 / $80.00**。Official Agent 会话读取网页使用的 Practice spend 路由返回 403，因此平台余额和每局实际扣费在网页查看。参考对手的计费范围和单局会扣多少尚未确认；可以比较第一局完成前后的网页余额。DeepSeek 消耗走配置的供应商账号，TUI 根据 API 返回的实际 token，按 Flash 的谷峰区间估算 USD，涵盖缓存命中、未命中和输出。缺少 token 的请求也会计入调用次数，带 `*` 的 USD 仅覆盖返回了用量的请求。账单以各自供应商为准。[DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)
+Practice runner 只接指定 Match ID、7 座、己方单席、没有 Tournament ID 的 Testing 分配。难度由网页设置，TUI 只确认接入指定对局。若网页已创建、分配列表一直没有该局，保留日志并先查 Self-hosted 设置和 Match ID。缺少席位数、上下文匹配不上或出现多个己方席位时，runner 保持等待。
+
+**两笔成本分开看。** 平台 Practice 消耗在 Testing 网页看。所选模型的用量在 TUI 单列记录。OAuth 请求使用符合条件的 ChatGPT 套餐额度或适用的积分，实际额度以 ChatGPT 账户为准。DeepSeek 按 API 回传 token 估算 USD，`*` 表示部分调用没有返回用量。 [ChatGPT 套餐授权](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) · [DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ## Testing、Benchmark 与 Tournament
 
