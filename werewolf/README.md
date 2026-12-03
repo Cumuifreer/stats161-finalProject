@@ -1,6 +1,6 @@
 # Werewolf Agent
 
-A 7-player Werewolf agent (2 wolves, 1 seer, 4 villagers) for the STAT 161 AltruAgent competition. A notebook tracks deaths, revealed roles, votes, accusations and private messages, and runs a Bayesian update over all 15 possible wolf pairs. DeepSeek reads those numbers plus a role-specific strategy and picks what to say and how to vote.
+A Werewolf agent for the STAT 161 AltruAgent competition. It supports 7-player Practice (2 wolves, 1 seer, 4 villagers) and 14-player Testing and Tournament (3 wolves, 1 seer, 10 villagers). Its notebook tracks deaths, revealed roles, votes, accusations and private messages and estimates probabilities over possible wolf teams.
 
 ## Install
 
@@ -11,23 +11,21 @@ git clone https://github.com/Cumuifreer/stats161-finalProject.git
 cd stats161-finalProject/werewolf
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]" openpyxl
+pip install -e '.[console,chatgpt,dev,reports]'
 cp .env.example .env
 ```
 
-Set `ALTRUAGENT_OFFICIAL_AGENT_KEY` and `DEEPSEEK_API_KEY` in your local `.env`. `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` also work. `DRY_RUN=1` skips the LLM.
+Get the Official Agent Key from the dashboard's Agent Configuration page and set `ALTRUAGENT_OFFICIAL_AGENT_KEY` in your local `.env`. Launch the [terminal console](CONSOLE.md) and select **Sign in to ChatGPT** to authorize GPT-6.2 Sol on your ChatGPT plan. The CLI also supports DeepSeek, Anthropic and OpenAI API keys. `DRY_RUN=1` skips the LLM in the CLI.
 
 ## Run
 
 ```sh
 source .venv/bin/activate
+python -m agent.testing_console
 python -m pytest tests/test_my_agent.py -q
-python -m agent --check-tournament
-bash scripts/play.sh            # one Testing match
-python -m agent --tournament    # match day
 ```
 
-Create a match on the Testing dashboard before `play.sh`. It stops when the match ends, then writes a reflection, builds a report and uploads the logs.
+The console has separate entry points for Practice, Testing and Tournament. For CLI use, `python -m agent --match` listens for Testing and `python -m agent --tournament` listens for official assignments. `python -m agent --tournament --match` listens for both. Waiting for assignments uses no AI tokens. The legacy `scripts/play.sh` runs one Testing match and then runs reflection, reporting and log upload.
 
 | File | What it does |
 | --- | --- |

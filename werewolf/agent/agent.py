@@ -19,7 +19,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from agent.claude_provider import claude_from_env
 from agent.deepseek_provider import deepseek_from_env
 from examples.llm.providers import provider_from_env
 from altruagent.runner import SendMessage, WithReasoning
@@ -93,7 +92,7 @@ class Notebook:
         self.seer_claims = set()  # 在聊天裡自稱預言家的人
         self.alive = set(range(7))
         self.seed = ""            # 場次 id，用來洗講話風格
-        self.n = 7                # 人數：正式是 7 人，Testing 可以 7~16 人
+        self.n = 7                # 預設 Practice 7 人，正式 14 人，實際人數以平台名單為準
         self.n_wolves = 2         # 狼數：7~11 人 2 狼、12~15 人 3 狼、16 人 4 狼
         self.day = 0
         self.names = {}           # seat -> agent 名字，跨場認人用
@@ -851,10 +850,16 @@ class DryRunProvider:
 
 
 def pick_provider():
-    """DRY_RUN=1 就不用 LLM；再來依序看 Claude、DeepSeek，都沒有就用 OpenAI。"""
+    """Use explicit ChatGPT OAuth when selected, or the existing API providers."""
     if os.environ.get("DRY_RUN") == "1":
         return DryRunProvider()
+    if os.environ.get("WEREWOLF_LLM_PROVIDER") == "chatgpt":
+        from agent.chatgpt_provider import ChatGPTProvider
+
+        return ChatGPTProvider()
     if os.environ.get("ANTHROPIC_API_KEY"):
+        from agent.claude_provider import claude_from_env
+
         return claude_from_env()
     if os.environ.get("DEEPSEEK_API_KEY"):
         return deepseek_from_env()
