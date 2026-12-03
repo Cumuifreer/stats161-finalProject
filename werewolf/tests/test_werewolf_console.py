@@ -343,7 +343,7 @@ def test_chatgpt_button_only_launches_oauth_login(tmp_path, monkeypatch):
         app = testing_console.WerewolfConsole(project=tmp_path)
         async with app.run_test(size=(105, 31)) as pilot:
             hint = app.query_one("#model-login-hint", Static)
-            assert "authorization required" in str(hint.render())
+            assert "Signed out" in str(hint.render())
             assert not calls
             await pilot.click("#model-login")
             await app.workers.wait_for_complete()
@@ -351,7 +351,7 @@ def test_chatgpt_button_only_launches_oauth_login(tmp_path, monkeypatch):
             args, options = calls[0]
             assert args[1:] == ("-m", "agent.chatgpt_oauth", "login")
             assert options["cwd"] == tmp_path
-            assert "authorized locally" in str(hint.render())
+            assert "Signed in" in str(hint.render())
             assert not app.query_one("#model-login", Button).disabled
             assert app.job is None
 

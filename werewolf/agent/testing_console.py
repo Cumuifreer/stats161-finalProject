@@ -24,7 +24,7 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog, Select, Static, TabbedContent, TabPane
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Select, Static, TabbedContent, TabPane
 
 from .chatgpt_oauth import LOGIN, MODEL as GPT_MODEL, Session
 from .console_events import EVENT_PREFIX, PHASE_NAMES, Redactor, practice_reference_tier, private_file
@@ -265,22 +265,25 @@ class ConfirmStart(ModalScreen[bool]):
 
 class WerewolfConsole(App):
     TITLE = "Werewolf Agent"
-    SUB_TITLE = "AltruAgent practice, testing and tournament"
+    VERTICAL_BREAKPOINTS = [(0, "-compact"), (27, "-tall")]
     BINDINGS = [("ctrl+q", "close_console", "Stop and exit"), ("ctrl+l", "clear_log", "Clear view")]
     CSS = """
     Screen { layout: vertical; }
     #status, #location { height: auto; padding: 0 1; }
     #model-controls { height: auto; margin: 0 1; }
-    #model-provider { width: 42; }
-    #model-login-hint { width: 1fr; height: auto; margin: 1 0 0 1; }
+    .field-label { width: 9; padding-top: 1; color: $text-muted; }
+    #model-provider { width: 37; max-width: 52%; margin-right: 1; }
+    #model-login-hint { width: 1fr; height: auto; margin-top: 1; color: $text-muted; }
     #location { color: $text-muted; }
     TabbedContent { height: 1fr; }
-    TabPane { padding: 0 1; height: 1fr; }
-    .section { height: auto; text-style: bold; margin: 1 0; }
+    TabPane { padding: 0 1; height: 1fr; overflow-y: auto; }
+    .section { height: auto; text-style: bold; margin-top: 1; }
     .buttons { height: 3; margin-bottom: 1; }
     Button { margin-right: 1; }
     .hint { height: auto; color: $text-muted; margin-bottom: 1; }
-    .match-id { margin-bottom: 1; }
+    .match-field { height: 3; margin-bottom: 1; }
+    .match-id { width: 1fr; max-width: 52; }
+    Screen.-compact TabPane .hint, Screen.-compact .match-field { margin-bottom: 0; }
     DataTable { height: 1fr; min-height: 5; }
     #live-log { height: 1fr; border: round $primary; }
     #log-filter { margin: 1 0; }
@@ -302,30 +305,30 @@ class WerewolfConsole(App):
         yield Header()
         yield Static("Idle", id="status", markup=False)
         with Horizontal(id="model-controls"):
+            yield Label("Model", classes="field-label")
             yield Select(((f"{GPT_MODEL} · ChatGPT OAuth", "chatgpt"), ("DeepSeek Flash", "deepseek")),
                          value="chatgpt", allow_blank=False, id="model-provider")
             yield Button("Sign in to ChatGPT", id="model-login")
             yield Static("", id="model-login-hint", markup=False)
         with TabbedContent(initial="practice-tab"):
             for mode, heading, guide in (
-                ("practice", "Practice · 7 seats", "Choose the difficulty in the browser and paste the Practice Match ID."),
+                ("practice", "Practice · 7 seats", "Choose difficulty and check your Practice budget on the Testing dashboard."),
                 ("testing", "Class rehearsal · 14 seats", "Create or join a 14-seat Testing match with a self-hosted seat."),
-                ("tournament", "Official tournament · 14 seats", "Start discovery through the confirmation dialog when you are ready to play assigned rounds."),
+                ("tournament", "Official tournament · 14 seats", "Connect to play your assigned rounds."),
             ):
                 with TabPane(mode.title(), id=f"{mode}-tab"):
                     yield Static(heading, classes="section")
                     yield Static(guide, classes="hint", markup=False)
                     if mode != "tournament":
-                        yield Input(placeholder="Dashboard Match ID", id=f"{mode}-match", classes="match-id")
+                        with Horizontal(classes="match-field"):
+                            yield Label("Match ID", classes="field-label")
+                            yield Input(placeholder="Paste ID from dashboard", id=f"{mode}-match", classes="match-id")
                     with Horizontal(classes="buttons"):
                         if mode != "tournament":
                             yield Button("Check", id=f"{mode}-check")
                         yield Button(f"Start {mode.title()}", id=f"{mode}-start",
                                      variant="warning" if mode == "tournament" else "success")
                         yield Button("Stop", id=f"{mode}-stop", variant="error", disabled=True)
-                    if mode == "practice":
-                        yield Static("Practice budget: Testing dashboard. Model usage is shown separately.",
-                                     classes="hint")
                     yield Static("", id=f"{mode}-totals", classes="hint", markup=False)
                     yield DataTable(id=f"{mode}-seats", cursor_type="row", zebra_stripes=True)
             with TabPane("Benchmark", id="benchmark-tab"):
@@ -359,9 +362,9 @@ class WerewolfConsole(App):
         try:
             Session().require_connection()
         except (ValueError, OSError):
-            status = "ChatGPT plan authorization required"
+            status = "Signed out"
         else:
-            status = "ChatGPT plan authorized locally"
+            status = "Signed in"
         self.query_one("#model-login-hint", Static).update(status)
 
     @work(exclusive=True)
@@ -420,8 +423,8 @@ class WerewolfConsole(App):
         self.redraw_log()
 
     def refresh_status(self):
-        text = "  |  ".join(f"{mode.title()} · {status}" for mode, status in self.statuses.items())
-        self.query_one("#status", Static).update(text)
+        text = "  |  ".join(f"{mode.title()} · {status}" for mode, status in self.statuses.items() if status != "Idle")
+        self.query_one("#status", Static).update(text or "Idle")
         for mode, seats in self.seats.items():
             active = [s for s in seats.values() if s.result is None and not s.status.startswith(("Worker", "Seen"))]
             history = sorted(seats.values(), key=lambda s: s.result is not None)
@@ -439,13 +442,19 @@ class WerewolfConsole(App):
             ])
             if history:
                 table.move_cursor(row=min(selected, len(history) - 1), scroll=False)
+            totals = self.query_one(f"#{mode}-totals", Static)
+            if not seats:
+                totals.update("No seats yet")
+                continue
             finished = [s for s in seats.values() if s.result is not None]
             net = sum(s.points for s in finished if s.points is not None)
             tally = f"{len(active)} active · {len(finished)} finished · {net:+g} course-equivalent points"
             detail = f" · {sum(s.tokens_in for s in seats.values()):,} in / {sum(s.tokens_out for s in seats.values()):,} out"
             if plan_calls := sum(s.plan_calls for s in seats.values()):
                 detail += f" · {plan_calls} ChatGPT plan calls"
-            self.query_one(f"#{mode}-totals", Static).update(tally + detail + "  (* partial cost)")
+            if any("*" in s.price() for s in seats.values()):
+                detail += "  (* partial cost)"
+            totals.update(tally + detail)
         busy = self.job is not None or self.signing_in
         self.query_one("#model-provider", Select).disabled = busy
         self.query_one("#model-login", Button).disabled = busy
