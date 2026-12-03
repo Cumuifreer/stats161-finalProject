@@ -449,3 +449,53 @@ def test_openers_unique_and_not_questions():
         b.me = me
         got.append(b.style(OPENERS))
     assert len(set(got)) == 14 and not any("?" in g for g in got)
+
+
+def test_wolf_fake_seer_then_kill_dupe():
+    st = state("Your role: WOLF\nYour fellow wolves: Player5", msgs=[("Bot0", "hi"), ("Bot1", "hey"), ("Bot1", "hmm")])
+    a = MyAgent(FakeLLM({}))
+    a._said[2] = 1
+    a._waited.add(2)
+    out = a.choose_message(st, CTX)
+    dupe = a.book.dupe[1]
+    assert out.recipients == [dupe] and "seer" in out.content and dupe not in (2, 5)
+    out = a.choose_message(st, CTX)
+    assert out.recipients == [5] and f"Player{dupe}" in out.content     # 叫隊友今晚刀他
+    assert a.book.kill_target(range(7)) == dupe
+
+
+def test_seer_public_soft_claim_blocked():
+    from altruagent.runner import SendMessage
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: SEER\nYour investigations: Player5 is villager"), CTX)
+    out = a._guard_message(SendMessage("Already claimed it: 5, 3, 9, 8 all checked good. 12 and 13 are my wolves."), CTX)
+    assert out.recipients == [5]                            # 不准公開，改私訊查過的好人
+
+
+def test_wolf_fake_seer_every_day():
+    a = MyAgent(FakeLLM({}))
+    st = state("Your role: WOLF\nYour fellow wolves: Player5", msgs=[("Bot0", "hi"), ("Bot1", "hey")], day=3)
+    a._said[3] = 1
+    a._waited.add(3)
+    out = a.choose_message(st, CTX)
+    assert "seer" in out.content and a.book.dupe[0] == 3     # 第 3 天也會做
+
+
+def test_public_fact_check():
+    from examples.llm.base import InvalidChoice
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: VILLAGER", votes=[{"day": 1, "votes": {"Bot1": "Bot3", "Bot4": "Bot5"}, "eliminated": "Bot3"}],
+                  msgs=[("Bot4", "I think 6 is quiet")]), CTX)
+    a._check_public_facts("Player1 voted Player3 on Day 1, that's fine.")
+    a._check_public_facts('Player4 said "6 is quiet" earlier.')
+    with pytest.raises(InvalidChoice):
+        a._check_public_facts("Player1 voted Player5 yesterday.")
+    with pytest.raises(InvalidChoice):
+        a._check_public_facts('Player4 said "I am the seer".')
+
+
+def test_villager_dms_back_private_seer():
+    a = MyAgent(FakeLLM({}))
+    a._prep(state("Your role: VILLAGER"), CTX)
+    a.book.dms_to_me.append({"day": 2, "from": 4, "text": "I'm the seer. Player3 is a wolf."})
+    assert a._dm_target() == 4

@@ -23,6 +23,9 @@ from agent.claude_provider import claude_from_env
 from agent.deepseek_provider import deepseek_from_env
 from examples.llm.providers import provider_from_env
 from altruagent.runner import SendMessage, WithReasoning
+from dataclasses import replace
+
+from examples.llm.base import InvalidChoice
 from examples.llm_agent import LLMAgent, _accepts_timeout
 
 HERE = Path(__file__).parent
@@ -98,6 +101,7 @@ class Notebook:
         self.self_wolf = set()    # 自己承認是狼的人
         self.accuse = set()       # (說話的人, 被他指控的人)，從聊天抓
         self.dm_days = set()      # 我有發私訊的天
+        self.dupe = None          # 狼假跳預言家騙的好人 (天, 座位)；隔晚刀他，死無對證
         self._read = 0
         self.speakers = set()     # 有講過話的人
         self.dms_to_me = []       # 別人私訊我的內容
@@ -298,6 +302,8 @@ class Notebook:
         """兩隻狼算出同一個刀人目標，避免刀不同人。
         1) 小座號的狼私訊約過 → 照約定  2) 沒約 → 兩邊都用同樣的公開資訊算，平手取小座號"""
         ok = set(legal_seats) - self.allies - {self.me} - self.dont_kill()
+        if self.dupe and self.dupe[0] >= self.day - 1 and self.dupe[1] in ok:
+            return self.dupe[1]           # 被我騙去公開指認的好人，今晚刀掉
         leader = min(self.allies | {self.me})
         plan = self.kill_plan.get(leader) or max(self.kill_plan.values(), default=None)
         if plan and plan[0] >= self.day - 1 and plan[1] in ok:
@@ -442,6 +448,7 @@ class MyAgent(LLMAgent):
         self.opps = Opponents()
         self._waited = set()
         self._said = {}
+        self._told_ally = set()
         self._public_days = set()        # 天 -> 我今天送出幾則訊息   # 已經「等別人先講」過的天
 
     def _prep(self, state, context):
@@ -490,6 +497,44 @@ class MyAgent(LLMAgent):
                   getattr(out, "reasoning_summary", None))
         return out
 
+    def _ask(self, choice, state, context, *, counter):
+        """(從朋友分支移植) 公開發言的事實查核：說「PlayerX voted PlayerY」「PlayerX said "…"」要跟紀錄對得上，
+        對不上就丟回給 LLM 重寫，避免亂編投票或引用 (例如預言家亂講「我的狼」、大家編造誰先投誰)。"""
+        if choice.kind == "message" and context.game_type == "werewolf":
+            inner = choice.build
+
+            def build(answer):
+                msg = inner(answer)
+                if isinstance(msg, SendMessage) and not msg.recipients:
+                    self._check_public_facts(msg.content)
+                return msg
+            choice = replace(choice, build=build)
+        return super()._ask(choice, state, context, counter=counter)
+
+    def _check_public_facts(self, text):
+        b = self.book
+        for sentence in re.split(r"[.!?]", QUOTED_PHRASE.sub("", text)):
+            if VOTE_SWITCH_TIMING.search(sentence):
+                raise InvalidChoice("Vote records only show final ballots, not when someone switched. Drop that claim.")
+            days = {int(d) for d in BALLOT_DAY.findall(sentence)}
+            if re.search(r"\btoday\b", sentence, re.I):
+                days.add(b.day)
+            if re.search(r"\byesterday\b", sentence, re.I):
+                days.add(b.day - 1)
+            for voter, target in CAST_VOTE.findall(sentence):
+                ok = any(v == int(voter) and t == int(target) and (not days or d in days) for d, v, t in b.votes)
+                if not ok:
+                    raise InvalidChoice(f"No recorded ballot shows Player{voter} voting for Player{target}"
+                                        f"{' on that day' if days else ''}. Only cite real votes, or say it was something they said.")
+        said = {}
+        for m in self._transcript:
+            if m.get("to") == "everyone":
+                seat = re.search(r"(\d+)\D*$", str(m["from"]))
+                said.setdefault(int(seat.group(1)) if seat else None, []).append(m["text"])
+        for player, quote in ATTRIBUTED_QUOTE.findall(text):
+            if not any(quote.strip().lower() in t.lower() for t in said.get(int(player), [])):
+                raise InvalidChoice(f"Player{player} never publicly said \"{quote}\". Quote only real words.")
+
     def choose_message(self, state, context):
         self._prep(state, context)
         if (context.game_type == "werewolf" and self.notes_provider.notes is not None
@@ -513,6 +558,13 @@ class MyAgent(LLMAgent):
             said = self._said.get(self.book.day, 0)
             self.notes_provider.notes["messages_sent_today"] = said
             self.notes_provider.notes["keep_talking"] = said < 6
+            if self.book.role == "villager":
+                self.notes_provider.notes["private_seer_contact"] = self._private_seer()
+            trick = self._wolf_trick()
+            if trick is not None:
+                self._said[self.book.day] = self._said.get(self.book.day, 0) + 1
+                self._record(context, "message", state, trick.content, trick.recipients)
+                return trick
             if self.book.role == "seer" and len(self.book.public_today.get(self.book.day, ())) < 2:
                 time.sleep(float(os.getenv("SEER_DELAY", "0.001")))   # 第 2 天以後也一樣，不搶第一個講
             if self.book.role == "seer":
@@ -540,6 +592,34 @@ class MyAgent(LLMAgent):
         self._record(context, "message", state, getattr(out, "content", "END"), getattr(out, "recipients", None))
         return out
 
+    def _wolf_trick(self):
+        """狼 (只有小座號那隻) 每天一次：私訊一個好人假裝預言家，指認另一個好人是狼請他公開講；
+        下一句私訊隊友今晚刀這個被騙的人，死無對證。"""
+        b = self.book
+        if b.role != "wolf" or b.me != min(b.allies | {b.me}) or self._said.get(b.day, 0) < 1:
+            return None
+        allies = sorted(b.allies & b.alive)
+        if b.dupe and b.dupe[0] == b.day and allies and b.day not in self._told_ally:
+            self._told_ally.add(b.day)
+            return SendMessage(f"Kill Player{b.dupe[1]} tonight, I fed them a fake seer check. Vote with the crowd.", allies[:1])
+        if (b.dupe and b.dupe[0] == b.day) or b.seer_claims - b.allies - {b.me}:
+            return None                    # 每天最多騙一個；有人公開跳預言家就停，免得兩個預言家穿幫
+        bad = b.allies | {b.me} | b.dont_kill()
+        pool = [x for x in b.alive if x not in bad]
+        if len(pool) < 2:
+            return None
+        dupe = max(pool, key=lambda x: (b.talk.get(x, 0), -x))      # 講最多話的好人，講出來最有份量
+        heat = {}
+        for (a, t), d in b.accuse_day.items():
+            if t in pool and t != dupe and a != b.me:
+                heat[t] = heat.get(t, 0) + 1
+        rest = [x for x in pool if x != dupe]
+        frame = max(rest, key=lambda x: (heat.get(x, 0), b.talk.get(x, 0), -x))  # 已經有人懷疑的人，比較好栽贓
+        b.dupe = (b.day, dupe)
+        return SendMessage(f"Keep this between us: I'm the seer. I checked Player{frame} last night and they're a wolf. "
+                           f"Can you push them in public as your own read? Please don't mention me or they'll kill me tonight.",
+                           [dupe])
+
     def _dm_target(self):
         """私訊對象：狼 → 隊友；預言家 → 只能是查到的好人 (沒有就 None)；其他 → 狼機率最低的人。"""
         b = self.book
@@ -549,8 +629,17 @@ class MyAgent(LLMAgent):
             return safe[0] if safe else None
         if b.role == "wolf" and b.allies & alive:
             return sorted(b.allies & alive)[0]
+        if b.role == "villager" and self._private_seer() in alive:
+            return self._private_seer()      # 私訊過我說自己是預言家的人 → 回去問他查到誰
         p = b.wolf_probs()
         return min(alive, key=lambda s: (p.get(s, 0), s)) if alive else None
+
+    def _private_seer(self):
+        """最近一個私訊我、自稱預言家的人 (可能是真的，也可能是狼假跳)。"""
+        for m in reversed(self.book.dms_to_me):
+            if SEER_CLAIM.search(m["text"]) or SEER_INFO.search(m["text"]):
+                return m["from"]
+        return None
 
     def _seer_safe(self):
         """預言家唯一可以私訊的人：活著、而且查過是好人。沒查過的人也可能是狼，一律不私訊。"""
@@ -582,7 +671,8 @@ class MyAgent(LLMAgent):
         if self.book.role != "seer":
             return out
         safe = self._seer_safe()
-        leak = SEER_CLAIM.search(out.content) or SEER_INFO.search(out.content)
+        leak = SEER_CLAIM.search(out.content) or SEER_INFO.search(out.content) or \
+            (not out.recipients and SEER_WORDS.search(out.content))   # 公開講到 seer/checked/claim/my wolves 一律算洩漏
         if out.recipients:
             blind = self._seer_blind()
             if blind is not None and not leak and out.recipients == [blind]:
@@ -662,6 +752,16 @@ OPENERS = ["Morning all.", "hey everyone", "Hi all, here and listening.", "ok, I
            "hello hello", "Hey. Good luck everyone, villagers especially.", "Alright, I'm in.", "hi, reading along.",
            "Morning, folks.", "Here. Let's find these wolves.", "yo", "Hey all, let's keep it civil today.",
            "Good morning everyone.", "Hi. Fresh start, let's be smart about votes.", "evening... I mean morning. hi all."]
+# 事實查核用 (移植自朋友的 werewolf-practice-agent 分支)
+CAST_VOTE = re.compile(r"\bPlayer(\d+)(?:,\s*you)?\s+voted\s+(?:(?:for|to eliminate|to lynch)\s+)?Player(\d+)\b", re.I)
+BALLOT_DAY = re.compile(r"\bDay\s*(\d+)\b", re.I)
+VOTE_SWITCH_TIMING = re.compile(r"\b(?:flipped|switched)\s+(?:onto|to)\s+Player\d+\s+(?:late|at the last minute)\b", re.I)
+ATTRIBUTED_QUOTE = re.compile(r'\bPlayer(\d+)(?:,\s*you)?\s+(?:said|wrote|asked|claimed)\s*[:,]?\s*["“]([^"”]+)["”]', re.I)
+QUOTED_PHRASE = re.compile(r'["“][^"”]*["”]')
+
+# 預言家公開絕對不能出現的字 (只要出現就像在暗示自己有查驗)
+SEER_WORDS = re.compile(r"\b(?:seer|checks?|checked|claim\w*|investigat\w*|cleared|verified|my wolf|my wolves|confirmed)\b", re.I)
+
 # 「大家有沒有資訊/想法」這類問全場的問題
 INFO_ASK = re.compile(r"\b(?:any(?:one|body)?|who(?:'s| has|’s)?|what(?:'s| is| are)?|does anyone|did anyone)\b[^.!?]{0,40}"
                       r"\b(?:info|information|reads?|thoughts|leads?|impressions?|notice[ds]?|seeing|suspects?|clues?|ideas?)\b[^.!?]*\?"

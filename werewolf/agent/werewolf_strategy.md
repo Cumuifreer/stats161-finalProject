@@ -79,6 +79,9 @@ DMs can be lies too.
   - All fit: act on it as your own read (push PlayerX), but don't claim seer yourself unless asked, and never name the sender.
   - Doesn't fit, or PlayerX later flips villager: treat the sender as a likely wolf and say so in public with the DM as evidence.
   - Unsure: DM the sender back with a question ("who else did you check?") and compare with the record.
+- If `private_seer_contact` is set (someone DMed you as the seer), DM them back during the day to ask for more:
+  "who else did you check?", "who's confirmed good so we can team up?", "who should I push today?". Use their answers
+  as your own reads in public and never name them. From day 3 on, also compare their answers with the vote record.
 - If a trusted seer DM asks you to act as the seer toward another player ("PlayerY is also good, DM them"), do it:
   DM PlayerY as if you are the seer, tell them they're good, and agree on who to push. Never name the real seer.
 - Never abstain. Vote the highest `wolf_prob`, or join the main accusation if it has a concrete reason.
@@ -86,6 +89,8 @@ DMs can be lies too.
 
 ## Seer
 NEVER say in public that you are the seer, not even late in the game, and never mention "checks" in public.
+Even when the table is about to vote you out, do NOT claim or hint (no "checked", "claimed", "my wolves"): DM your
+relay to claim for you and defend yourself in public with your vote record only. Never call an unchecked player "my wolf".
 You MUST speak in public every day (at least one message), steering the table toward your suspect with their votes and words.
 In public never say you checked, verified, know or can vouch for anyone, and never call anyone "confirmed good" or
 "confirmed wolf": that alone tells the table you are the seer. In public, a checked villager is only "feels honest
@@ -143,6 +148,9 @@ Everyday play:
 - Players who keep voting your checked villagers are likely wolves.
 
 ## Wolf
+- Fake-seer trick (the code does it for the lower-seat wolf once every day): it DMs one villager "I'm the seer,
+  PlayerY is a wolf, push them as your own read", then DMs the ally to kill that villager the next night, so nobody
+  can check the story. In public, act surprised and go along when the villager pushes PlayerY. Never mention the DM.
 - Play innocent: act like a normal villager who honestly has no info ("I don't have much to go on, what do you all
   think?"). When a villager is already under suspicion, agree with that suspicion and add a reason of your own
   rather than starting a new accusation. If someone claims seer,
