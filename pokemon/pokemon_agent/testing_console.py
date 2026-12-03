@@ -15,7 +15,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Select, Static, TabbedContent, TabPane
 
-from .chatgpt_oauth import MODEL as GPT, Session
+from .chatgpt_oauth import DEFAULT_EFFORT, MODEL as GPT, Session
 from .console_jobs import (
     GPT_LABEL, KEYS, QUICKSILVER_JEV, QUICKSILVER_JEV_LABEL, RELEASE_LABEL,
     launch, read_env, release_benchmark_args, run_folder, testing_args,
@@ -25,7 +25,7 @@ from .console_study import StudyProgress
 
 DEFAULT_PAIRS = "4"
 LIVE_MODES = ("testing", "tournament")
-ADVISERS = (("DeepSeek Flash · frozen champion", "full"), (f"{GPT} · ChatGPT OAuth", "gpt"))
+ADVISERS = ((f"{GPT} · ChatGPT OAuth · {DEFAULT_EFFORT}", "gpt"), ("DeepSeek Flash · frozen champion", "full"))
 
 
 class ConfirmTournament(ModalScreen[bool]):
@@ -103,10 +103,10 @@ class PokemonConsole(App):
         with TabbedContent():
             with TabPane("Testing",id="testing-tab"):
                 with VerticalScroll():
-                    yield Static(RELEASE_LABEL, id="testing-agent", classes="matchup", markup=False)
+                    yield Static(GPT_LABEL, id="testing-agent", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
                         yield Label("Battle adviser")
-                        yield Select(ADVISERS, value="full", allow_blank=False, id="testing-adviser")
+                        yield Select(ADVISERS, value="gpt", allow_blank=False, id="testing-adviser")
                     with Horizontal(classes="line"):
                         yield Label("Match ID")
                         yield Input(placeholder="Optional • leave blank to watch Pokémon Testing",id="match-id")
@@ -116,10 +116,10 @@ class PokemonConsole(App):
                     yield Static("Create or join a match on the Testing dashboard.",classes="hint")
             with TabPane("Tournament", id="tournament-tab"):
                 with VerticalScroll():
-                    yield Static(RELEASE_LABEL, id="tournament-agent", classes="matchup", markup=False)
+                    yield Static(GPT_LABEL, id="tournament-agent", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
                         yield Label("Battle adviser")
-                        yield Select(ADVISERS, value="full", allow_blank=False, id="tournament-adviser")
+                        yield Select(ADVISERS, value="gpt", allow_blank=False, id="tournament-adviser")
                     yield Static("Connects to assigned official Pokémon matches and waits for subsequent rounds.", classes="hint")
                     with Horizontal(classes="buttons"):
                         yield Button("Start Tournament", id="tournament-start", variant="warning")
@@ -127,11 +127,11 @@ class PokemonConsole(App):
                     yield Static("", id="tournament-logs", classes="hint", markup=False)
             with TabPane("Benchmark",id="bench-tab"):
                 with VerticalScroll():
-                    yield Static(f"{RELEASE_LABEL}\nvs {QUICKSILVER_JEV_LABEL}",
+                    yield Static(f"{GPT_LABEL}\nvs {QUICKSILVER_JEV_LABEL}",
                                  id="bench-matchup", classes="matchup", markup=False)
                     with Horizontal(classes="line"):
                         yield Label("Battle adviser")
-                        yield Select(ADVISERS, value="full", allow_blank=False, id="bench-adviser")
+                        yield Select(ADVISERS, value="gpt", allow_blank=False, id="bench-adviser")
                     with Horizontal(classes="line"):
                         yield Label("Card-pool pairs")
                         yield Input(value=DEFAULT_PAIRS,id="pairs",type="integer")

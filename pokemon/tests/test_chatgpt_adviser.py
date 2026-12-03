@@ -76,12 +76,14 @@ def test_login_registers_loopback_and_refreshes_rotating_credentials(tmp_path, m
 
 
 @pytest.mark.parametrize("status", [200, 429, "timeout"])
-def test_subscription_adviser_streams_and_records_failures(status):
+@pytest.mark.parametrize("effort", ["low", "medium"])
+def test_subscription_adviser_streams_and_records_failures(status, effort):
     async def responses(request):
         assert str(request.url) == ENDPOINT
         assert request.headers["Authorization"] == "Bearer oauth-fixture"
         body = json.loads(request.content)
         assert body["model"] == MODEL and body["stream"] and body["store"] is False
+        assert body["reasoning"] == {"effort": effort}
         assert "max_output_tokens" not in body and "temperature" not in body
         assert body["input"][0]["role"] == "user" and "Choose" in body["instructions"]
         if status == "timeout":
@@ -94,10 +96,11 @@ def test_subscription_adviser_streams_and_records_failures(status):
         return httpx.Response(200, text="data: " + json.dumps({"type": "response.completed", "response": result}) + "\n\n")
 
     session = SimpleNamespace(access_token=lambda client, timeout: "oauth-fixture")
-    service = ChatGPTAdviser(2, session=session, transport=httpx.MockTransport(responses))
+    service = ChatGPTAdviser(2, effort=effort, session=session, transport=httpx.MockTransport(responses))
     try:
         answer = select_deepseek(service, BATTLE, {"actions": ["0", "1"]}, "Choose one", .6)
         [record] = service.records
+        assert record["effort"] == effort and record["timeout_s"] == .6
         assert record["billing"] == "chatgpt_plan" and "peak_usd" not in record
         if status == 200:
             assert answer["id"] == "1" and record["input_hit"] == 4 and record["input_miss"] == 26
@@ -144,6 +147,7 @@ def test_runtime_installs_gpt_under_the_existing_legal_review(monkeypatch, choic
     with ExitStack() as stack:
         runtime = release_runtime.Runtime(stack, None)
         runtime.restore({}, {JEV: 0, MODEL: 1}, battle_model=MODEL)
+        assert runtime.services[MODEL].effort == "medium"
         selected = planner._plan(decision, "p1", {}, actions, None)
         assert list(runtime.services) == [MODEL]
         assert selected == actions[result == "changed"]
