@@ -77,7 +77,10 @@ def test_sign_in_registers_werewolf_and_validates_the_identity(tmp_path, monkeyp
     ("message", {"decision": "send", "message": "What evidence do you have?", "recipient": None,
                  "chat_evidence": []}),
 ])
-def test_chatgpt_plan_requests_are_structured_and_do_not_log_credentials(tmp_path, monkeypatch, operation, answer):
+@pytest.mark.parametrize("timeout", [12, 6])
+def test_chatgpt_plan_requests_are_structured_and_do_not_log_credentials(
+    tmp_path, monkeypatch, operation, answer, timeout
+):
     schema = object_schema({"answer": {"type": "string"}}, reasoning=False)
     session = local_session(tmp_path)
     path = tmp_path / "seat.jsonl"
@@ -90,6 +93,7 @@ def test_chatgpt_plan_requests_are_structured_and_do_not_log_credentials(tmp_pat
         body = json.loads(request.content)
         assert body["model"] == MODEL
         assert body["store"] is False and body["stream"] is True
+        assert body["reasoning"]["effort"] == "medium"
         assert body["instructions"] == "Werewolf decisions"
         assert body["input"][-1]["content"] == "Retry with the given options."
         assert body["text"]["format"]["schema"] == schema
@@ -100,7 +104,7 @@ def test_chatgpt_plan_requests_are_structured_and_do_not_log_credentials(tmp_pat
     provider = console_worker.RecordedChatGPT(session=session, transport=httpx.MockTransport(transport))
     messages = [{"role": "system", "content": "Werewolf decisions"},
                 {"role": "user", "content": "Choose."}, {"role": "user", "content": "Retry with the given options."}]
-    assert provider.complete_structured(messages, operation, schema, timeout=2) == answer
+    assert provider.complete_structured(messages, operation, schema, timeout=timeout) == answer
     assert all(secret not in path.read_text() for secret in ("fixture-access", "fixture-refresh", "Authorization"))
     usage, exchange = map(json.loads, path.read_text().splitlines())
     assert usage["billing"] == "chatgpt_plan" and usage["input"] == 100

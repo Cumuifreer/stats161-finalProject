@@ -70,7 +70,7 @@ class ChatGPTProvider:
             "input": messages[1:],
             "store": False,
             "stream": True,
-            "reasoning": {"effort": "low"},
+            "reasoning": {"effort": "medium"},
             "max_output_tokens": 512,
             "text": {"format": {"type": "json_schema", "name": schema_name, "strict": True, "schema": schema}},
         }
